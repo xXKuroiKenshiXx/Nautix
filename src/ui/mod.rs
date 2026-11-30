@@ -24,7 +24,6 @@ use std::time::Duration;
 pub const TOOLBAR_H: f32 = 52.0;
 pub const PATHBAR_H: f32 = 26.0;
 pub const STATUS_H: f32 = 24.0;
-pub const TABS_H: f32 = 32.0;
 
 /// Window-level tab commands.
 pub enum TabCmd {
@@ -49,17 +48,13 @@ pub fn draw_window(ctx: &egui::Context, w: &mut Window, s: &mut Shared, root: bo
     }
     let vid = ctx.viewport_id();
     let mut tab_cmds: Vec<TabCmd> = tab_keys(ctx, w);
-    // The tab strip only appears with two or more tabs, so one tab looks exactly as before.
-    if w.tabs.len() > 1 {
-        let pal = s.pal;
-        egui::TopBottomPanel::top(Id::new(("tabs", vid)))
-            .exact_height(TABS_H)
-            .frame(egui::Frame::NONE)
-            .show_separator_line(false)
-            .show(ctx, |ui| chrome::tab_strip(ui, w, &pal, &mut tab_cmds));
-    }
     let mut new_tabs = Vec::new();
     draw_tab(ctx, w, s, root, vid, &mut new_tabs);
+    // GNOME-style dots (only with two or more tabs), floating above the bottom bars.
+    if w.tabs.len() > 1 {
+        let bottom = if s.settings.show_pathbar { PATHBAR_H } else { 0.0 } + if s.settings.show_statusbar { STATUS_H } else { 0.0 };
+        chrome::tab_dots(ctx, w, &s.pal, s.settings.sidebar_width, bottom, &mut tab_cmds);
+    }
     tab_cmds.extend(new_tabs.into_iter().map(TabCmd::New));
     apply_tab_cmds(ctx, w, s, tab_cmds);
 }

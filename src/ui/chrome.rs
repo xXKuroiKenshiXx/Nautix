@@ -804,62 +804,42 @@ pub fn fix_native_frames() {
 #[cfg(not(windows))]
 pub fn fix_native_frames() {}
 
-/// Minimal tab strip (only shown with 2+ tabs): equal-width tabs, the active one
-/// takes the content colour; close button on hover; middle-click closes; "+" adds.
-pub fn tab_strip(ui: &mut egui::Ui, w: &crate::app::Window, pal: &Palette, cmds: &mut Vec<crate::ui::TabCmd>) {
+/// Tabs as GNOME-workspace-style dots in a small floating pill, centred above the
+/// bottom bars. The active tab is a wider accent dot; click to switch, hover shows
+/// the folder name, middle-click closes.
+pub fn tab_dots(ctx: &egui::Context, w: &crate::app::Window, pal: &Palette, sidebar: f32, bottom: f32, cmds: &mut Vec<crate::ui::TabCmd>) {
     use crate::ui::TabCmd;
-    let rect = ui.max_rect();
-    ui.painter().rect_filled(rect, CornerRadius::ZERO, pal.toolbar);
-    ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0_f32, pal.separator));
-    let plus_w = 30.0;
+    let screen = ctx.screen_rect();
     let n = w.tabs.len();
-    let tab_w = ((rect.width() - plus_w - 16.0) / n as f32).min(240.0);
-    let font = FontId::proportional(12.5);
-    for (i, tab) in w.tabs.iter().enumerate() {
-        let r = Rect::from_min_size(
-            Pos2::new(rect.left() + 8.0 + i as f32 * tab_w, rect.top() + 4.0),
-            Vec2::new(tab_w - 4.0, rect.height() - 8.0),
-        );
-        let resp = ui.interact(r, ui.id().with(("tab", i)), Sense::click());
-        let active = i == w.active;
-        if active {
-            ui.painter().rect_filled(r, CornerRadius::same(7), pal.bg);
-            ui.painter().rect_stroke(r, CornerRadius::same(7), Stroke::new(1.0_f32, pal.separator), egui::StrokeKind::Inside);
-        } else if resp.hovered() {
-            ui.painter().rect_filled(r, CornerRadius::same(7), pal.hover);
-        }
-        let close_r = Rect::from_center_size(Pos2::new(r.right() - 13.0, r.center().y), Vec2::splat(16.0));
-        let close = ui.interact(close_r, ui.id().with(("tab_close", i)), Sense::click());
-        let label = elide(ui, &tab.loc.title(), r.width() - 44.0, &font);
-        ui.painter().text(
-            r.center(),
-            Align2::CENTER_CENTER,
-            label,
-            if active { bold(12.5) } else { font.clone() },
-            if active { pal.text } else { pal.text_dim },
-        );
-        if resp.hovered() || close.hovered() {
-            if close.hovered() {
-                ui.painter().rect_filled(close_r, CornerRadius::same(4), pal.pressed);
+    let (dot, active_w, gap) = (8.0, 22.0, 8.0);
+    let width = (n - 1) as f32 * (dot + gap) + active_w + 24.0;
+    let center = Pos2::new(screen.left() + sidebar + (screen.width() - sidebar) / 2.0, screen.bottom() - bottom - 22.0);
+    let pill = Rect::from_center_size(center, Vec2::new(width, 22.0));
+    egui::Area::new(egui::Id::new("tab_dots")).order(egui::Order::Foreground).fixed_pos(pill.min).show(ctx, |ui| {
+        let p = ui.painter();
+        p.rect_filled(pill.translate(Vec2::new(0.0, 1.0)), CornerRadius::same(11), Color32::from_black_alpha(40));
+        p.rect_filled(pill, CornerRadius::same(11), pal.toolbar);
+        p.rect_stroke(pill, CornerRadius::same(11), Stroke::new(1.0_f32, pal.separator), egui::StrokeKind::Inside);
+        let mut x = pill.left() + 12.0;
+        for (i, tab) in w.tabs.iter().enumerate() {
+            let active = i == w.active;
+            let dw = if active { active_w } else { dot };
+            let r = Rect::from_min_size(Pos2::new(x, center.y - dot / 2.0), Vec2::new(dw, dot));
+            let hit = ui.interact(r.expand(5.0), ui.id().with(("dot", i)), Sense::click()).on_hover_text(tab.loc.title());
+            let color = if active {
+                pal.accent
+            } else if hit.hovered() {
+                pal.text_dim
+            } else {
+                pal.text_faint
+            };
+            p.rect_filled(r, CornerRadius::same(4), color);
+            if hit.middle_clicked() {
+                cmds.push(TabCmd::Close(i));
+            } else if hit.clicked() {
+                cmds.push(TabCmd::Select(i));
             }
-            icons::glyph_scaled(ui.painter(), close_r.center(), Glyph::Close, pal.text_dim, 0.55);
+            x += dw + gap;
         }
-        if close.clicked() || resp.middle_clicked() {
-            cmds.push(TabCmd::Close(i));
-        } else if resp.clicked() {
-            cmds.push(TabCmd::Select(i));
-        }
-    }
-    let plus = Rect::from_center_size(Pos2::new(rect.left() + 8.0 + n as f32 * tab_w + plus_w / 2.0, rect.center().y), Vec2::splat(24.0));
-    let resp = ui.interact(plus, ui.id().with("tab_plus"), Sense::click()).on_hover_text(tr("New Tab"));
-    if resp.hovered() {
-        ui.painter().rect_filled(plus, CornerRadius::same(6), pal.hover);
-    }
-    let c = plus.center();
-    let st = Stroke::new(1.5_f32, pal.text_dim);
-    ui.painter().line_segment([c - Vec2::new(5.0, 0.0), c + Vec2::new(5.0, 0.0)], st);
-    ui.painter().line_segment([c - Vec2::new(0.0, 5.0), c + Vec2::new(0.0, 5.0)], st);
-    if resp.clicked() {
-        cmds.push(TabCmd::New(w.tabs[w.active].loc.clone()));
-    }
+    });
 }
