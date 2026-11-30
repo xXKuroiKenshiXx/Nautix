@@ -59,6 +59,8 @@ pub struct Shared {
     pub drop_target: Option<PathBuf>,
     /// Interface scale while its slider is being dragged (applied on release).
     pub scale_edit: Option<f32>,
+    /// Shortcut being recorded in Settings (its id).
+    pub capturing_shortcut: Option<&'static str>,
     /// Where each visible item's icon was drawn this frame (start points of the drag animation).
     pub item_rects: HashMap<PathBuf, (egui::Rect, crate::core::fsops::Entry)>,
     /// Icons flying from their place to the pointer when a drag starts.
@@ -184,6 +186,7 @@ impl NautixApp {
             drag: None,
             drop_target: None,
             scale_edit: None,
+            capturing_shortcut: None,
             item_rects: HashMap::new(),
             drag_flyers: Vec::new(),
             drag_started_at: None,

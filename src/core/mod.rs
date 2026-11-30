@@ -21,6 +21,7 @@ pub mod history;
 pub mod i18n;
 pub mod integration;
 pub mod ipc;
+pub mod keymap;
 pub mod ops;
 pub mod osclip;
 pub mod props;

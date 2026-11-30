@@ -328,6 +328,18 @@ fn es(s: &str) -> Option<&'static str> {
         "Dim" => "Atenuar",
         "Fade out" => "Ocultar suave",
         "Hide instantly" => "Ocultar al instante",
+        "Shortcuts" => "Atajos",
+        "Press keys…" => "Presiona las teclas…",
+        "Click a shortcut and press the new keys. Esc cancels, Backspace restores the default." => {
+            "Haz clic en un atajo y presiona las teclas nuevas. Esc cancela, Retroceso restaura el original."
+        }
+        "Close Tab" => "Cerrar pestaña",
+        "Next Tab" => "Pestaña siguiente",
+        "Previous Tab" => "Pestaña anterior",
+        "Parent Folder" => "Carpeta superior",
+        "Reload" => "Recargar",
+        "Edit Address" => "Editar dirección",
+        "Select All" => "Seleccionar todo",
         // Accent colours
         "Blue" => "Azul",
         "Purple" => "Morado",

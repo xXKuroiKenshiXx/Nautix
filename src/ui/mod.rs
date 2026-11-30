@@ -17,6 +17,7 @@ pub mod widgets;
 
 use crate::app::{Shared, Window};
 use crate::core::browser::{Action, Browser, Env, Location};
+use crate::core::keymap::{Cmd, Keymap};
 use crate::core::settings::{View, ICON_RANGE, ROW_RANGE, THUMB_RANGE};
 use eframe::egui::{self, CornerRadius, Id, Key, Stroke, StrokeKind, ViewportCommand};
 use std::time::Duration;
@@ -47,7 +48,7 @@ pub fn draw_window(ctx: &egui::Context, w: &mut Window, s: &mut Shared, root: bo
         return;
     }
     let vid = ctx.viewport_id();
-    let mut tab_cmds: Vec<TabCmd> = tab_keys(ctx, w);
+    let mut tab_cmds: Vec<TabCmd> = tab_keys(ctx, w, s);
     let mut new_tabs = Vec::new();
     draw_tab(ctx, w, s, root, vid, &mut new_tabs);
     // GNOME-style dots (only with two or more tabs), floating above the bottom bars.
@@ -60,21 +61,24 @@ pub fn draw_window(ctx: &egui::Context, w: &mut Window, s: &mut Shared, root: bo
 }
 
 /// Ctrl+T new tab, Ctrl+W close tab (or window), Ctrl+Tab / Ctrl+Shift+Tab switch.
-fn tab_keys(ctx: &egui::Context, w: &Window) -> Vec<TabCmd> {
+fn tab_keys(ctx: &egui::Context, w: &Window, s: &Shared) -> Vec<TabCmd> {
+    if s.capturing_shortcut.is_some() {
+        return Vec::new();
+    }
+    let km = Keymap::new(&s.settings);
     let loc = w.tabs[w.active].loc.clone();
     let active = w.active;
     let mut out = Vec::new();
     ctx.input_mut(|i| {
-        use egui::Modifiers as M;
-        if i.consume_key(M::COMMAND, Key::T) {
+        if km.hit(i, Cmd::NewTab) {
             out.push(TabCmd::New(loc.clone()));
         }
-        if i.consume_key(M::COMMAND, Key::W) {
+        if km.hit(i, Cmd::CloseTab) {
             out.push(TabCmd::Close(active));
         }
-        if i.consume_key(M::COMMAND | M::SHIFT, Key::Tab) {
+        if km.hit(i, Cmd::PrevTab) {
             out.push(TabCmd::Next(-1));
-        } else if i.consume_key(M::COMMAND, Key::Tab) {
+        } else if km.hit(i, Cmd::NextTab) {
             out.push(TabCmd::Next(1));
         }
     });
@@ -257,6 +261,10 @@ fn handle_input(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, actions: &
     if !s.prefs_open {
         zoom_with_wheel(ctx, &mut s.settings);
     }
+    if s.capturing_shortcut.is_some() {
+        return; // the Settings window is recording a new shortcut
+    }
+    let km = Keymap::new(&s.settings);
     let typing = ctx.wants_keyboard_input();
     let n = b.visible.len();
     let is_dir = b.loc.dir().is_some();
@@ -264,43 +272,38 @@ fn handle_input(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, actions: &
     ctx.input_mut(|i| {
         use egui::Modifiers as M;
         let st = &mut s.settings;
-        if i.consume_key(M::ALT, Key::ArrowLeft)
-            || i.consume_key(M::COMMAND, Key::OpenBracket)
-            || i.pointer.button_pressed(egui::PointerButton::Extra1)
-        {
+        if km.hit(i, Cmd::Back) || i.consume_key(M::COMMAND, Key::OpenBracket) || i.pointer.button_pressed(egui::PointerButton::Extra1) {
             actions.push(Action::Back);
         }
-        if i.consume_key(M::ALT, Key::ArrowRight)
-            || i.consume_key(M::COMMAND, Key::CloseBracket)
-            || i.pointer.button_pressed(egui::PointerButton::Extra2)
+        if km.hit(i, Cmd::Forward) || i.consume_key(M::COMMAND, Key::CloseBracket) || i.pointer.button_pressed(egui::PointerButton::Extra2)
         {
             actions.push(Action::Forward);
         }
-        if i.consume_key(M::ALT, Key::ArrowUp) || i.consume_key(M::COMMAND, Key::ArrowUp) {
+        if km.hit(i, Cmd::Up) || i.consume_key(M::COMMAND, Key::ArrowUp) {
             actions.push(Action::Up);
         }
-        if i.consume_key(M::NONE, Key::F5) || i.consume_key(M::COMMAND, Key::R) {
+        if km.hit(i, Cmd::Refresh) || i.consume_key(M::COMMAND, Key::R) {
             actions.push(Action::Refresh);
         }
-        if i.consume_key(M::COMMAND, Key::H) || i.consume_key(M::COMMAND | M::SHIFT, Key::Period) {
+        if km.hit(i, Cmd::ToggleHidden) || i.consume_key(M::COMMAND | M::SHIFT, Key::Period) {
             st.show_hidden = !st.show_hidden;
         }
-        if i.consume_key(M::COMMAND, Key::L) || i.consume_key(M::ALT, Key::D) {
+        if km.hit(i, Cmd::EditAddress) || i.consume_key(M::ALT, Key::D) {
             b.path_edit = Some(chrome::location_text(&b.loc));
             b.path_select_all = true;
         }
-        if i.consume_key(M::COMMAND, Key::F) {
+        if km.hit(i, Cmd::Search) {
             b.search_focus = true;
         }
-        if i.consume_key(M::COMMAND, Key::Comma) {
+        if km.hit(i, Cmd::Settings) {
             s.prefs_open = !s.prefs_open;
             s.prefs_viewport = Some(vid);
         }
-        if i.consume_key(M::COMMAND, Key::N) {
+        if km.hit(i, Cmd::NewWindow) {
             actions.push(Action::NewWindow);
         }
-        for (key, view) in [(Key::Num1, View::Icons), (Key::Num2, View::List), (Key::Num3, View::Gallery)] {
-            if i.consume_key(M::COMMAND, key) {
+        for (cmd, view) in [(Cmd::ViewIcons, View::Icons), (Cmd::ViewList, View::List), (Cmd::ViewThumbs, View::Gallery)] {
+            if km.hit(i, cmd) {
                 st.view = view;
             }
         }
@@ -312,7 +315,7 @@ fn handle_input(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, actions: &
             st.thumb_size = (st.thumb_size * f).clamp(*THUMB_RANGE.start(), *THUMB_RANGE.end());
             st.list_row = (st.list_row * f).clamp(*ROW_RANGE.start(), *ROW_RANGE.end());
         }
-        if is_dir && i.consume_key(M::COMMAND | M::SHIFT, Key::N) {
+        if is_dir && km.hit(i, Cmd::NewFolder) {
             actions.push(Action::StartNewFolder);
         }
         if typing {
@@ -321,27 +324,27 @@ fn handle_input(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, actions: &
         if i.consume_key(M::NONE, Key::Backspace) {
             actions.push(Action::Up);
         }
-        if i.consume_key(M::COMMAND, Key::A) {
+        if km.hit(i, Cmd::SelectAll) {
             b.select_all();
         }
-        if i.consume_key(M::NONE, Key::Delete) || i.consume_key(M::COMMAND, Key::Backspace) {
+        if km.hit(i, Cmd::Trash) || i.consume_key(M::COMMAND, Key::Backspace) {
             actions.push(Action::Trash);
         }
-        if i.consume_key(M::NONE, Key::Space) {
+        if km.hit(i, Cmd::Preview) {
             if let Some(vi) = b.anchor.filter(|v| b.selected.contains(v)) {
                 actions.push(Action::Preview(vi));
             }
         }
-        if i.consume_key(M::ALT, Key::Enter) || i.consume_key(M::COMMAND, Key::I) {
+        if km.hit(i, Cmd::Properties) || i.consume_key(M::COMMAND, Key::I) {
             actions.push(Action::Properties(b.anchor.filter(|v| b.selected.contains(v))));
         }
-        if i.consume_key(M::COMMAND, Key::Z) {
+        if km.hit(i, Cmd::Undo) {
             actions.push(Action::Undo);
         }
-        if i.consume_key(M::COMMAND, Key::Y) || i.consume_key(M::COMMAND | M::SHIFT, Key::Z) {
+        if km.hit(i, Cmd::Redo) || km.hit(i, Cmd::Redo) {
             actions.push(Action::Redo);
         }
-        if i.consume_key(M::NONE, Key::F2) {
+        if km.hit(i, Cmd::Rename) {
             actions.push(Action::StartRename);
         }
         if i.consume_key(M::NONE, Key::Enter) || i.consume_key(M::COMMAND, Key::O) || i.consume_key(M::COMMAND, Key::ArrowDown) {

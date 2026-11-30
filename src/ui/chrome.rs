@@ -598,11 +598,6 @@ fn more_menu(ui: &mut egui::Ui, b: &mut Browser, s: &mut Shared, actions: &mut V
             actions.push(Action::OpenTerminal);
         }
         ui.separator();
-        ui.checkbox(&mut s.settings.show_hidden, tr("Show Hidden Files"));
-        ui.checkbox(&mut s.settings.show_addressbar, tr("Show Address Bar (top)"));
-        ui.checkbox(&mut s.settings.show_pathbar, tr("Show Path Bar (bottom)"));
-        ui.checkbox(&mut s.settings.show_statusbar, tr("Show Status Bar"));
-        ui.separator();
         if ui.button(tr("Settings…")).clicked() {
             s.prefs_open = true;
             s.prefs_viewport = Some(ui.ctx().viewport_id());
@@ -836,6 +831,13 @@ pub fn tab_dots(ctx: &egui::Context, w: &crate::app::Window, pal: &Palette, st: 
     if recent {
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
+    // Mouse wheel over the dots switches tabs.
+    if hovered {
+        let wheel = ctx.input(|i| i.raw_scroll_delta.y);
+        if wheel != 0.0 {
+            cmds.push(TabCmd::Next(if wheel > 0.0 { -1 } else { 1 }));
+        }
+    }
     if a <= 0.01 {
         return;
     }
@@ -849,7 +851,15 @@ pub fn tab_dots(ctx: &egui::Context, w: &crate::app::Window, pal: &Palette, st: 
             let active = i == w.active;
             let dw = if active { active_w } else { dot };
             let r = Rect::from_min_size(Pos2::new(x, center.y - dot / 2.0), Vec2::new(dw, dot));
-            let hit = ui.interact(r.expand(5.0), ui.id().with(("dot", i)), Sense::click()).on_hover_text(tab.loc.title());
+            let hit = ui.interact(r.expand(5.0), ui.id().with(("dot", i)), Sense::click());
+            if hit.hovered() {
+                // Name shown instantly (no tooltip delay).
+                let g = p.layout_no_wrap(tab.loc.title(), FontId::proportional(12.0), pal.text);
+                let lr = Rect::from_center_size(Pos2::new(r.center().x, pill.top() - 16.0), g.size() + Vec2::new(14.0, 6.0));
+                p.rect_filled(lr, CornerRadius::same(6), pal.dialog);
+                p.rect_stroke(lr, CornerRadius::same(6), Stroke::new(1.0_f32, pal.separator), egui::StrokeKind::Inside);
+                p.galley(lr.min + Vec2::new(7.0, 3.0), g, pal.text);
+            }
             let color = if active {
                 pal.accent
             } else if hit.hovered() {

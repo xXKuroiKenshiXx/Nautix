@@ -156,6 +156,8 @@ pub struct Settings {
     /// Breadcrumb address bar in the toolbar (otherwise just the folder name).
     pub show_addressbar: bool,
     pub dots_pos: DotsPos,
+    /// Shortcut overrides: command id -> "Ctrl+Shift+N".
+    pub shortcuts: std::collections::BTreeMap<String, String>,
     pub dots_fade: DotsFade,
     /// Ctrl + mouse wheel resizes smoothly (animated) instead of in instant steps.
     pub smooth_zoom: bool,
@@ -206,6 +208,7 @@ impl Default for Settings {
             show_pathbar: true,
             show_addressbar: true,
             dots_pos: DotsPos::Content,
+            shortcuts: Default::default(),
             dots_fade: DotsFade::Dim,
             smooth_zoom: false,
             memory: MemoryUse::Normal,
@@ -308,6 +311,9 @@ impl Settings {
                 "window_h" => s.window_h = clamp(f, d.window_h, WINDOW_H),
                 "show_pathbar" => s.show_pathbar = b,
                 "show_addressbar" => s.show_addressbar = b,
+                k if k.starts_with("key.") && k.len() < 40 && v.len() < 40 => {
+                    s.shortcuts.insert(k[4..].to_string(), v.to_string());
+                }
                 "dots_pos" => s.dots_pos = if v == "sidebar" { DotsPos::Sidebar } else { DotsPos::Content },
                 "dots_fade" => {
                     s.dots_fade = match v {
@@ -477,7 +483,10 @@ impl Settings {
             ("single_instance", self.single_instance.to_string()),
             ("confirm_exec", self.confirm_exec.to_string()),
         ];
-        let text: String = lines.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+        let mut text: String = lines.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+        for (k, v) in &self.shortcuts {
+            text.push_str(&format!("key.{k}={v}\n"));
+        }
         // Write to a temp file then rename, so a crash never leaves a half-written file.
         let tmp = p.with_extension("tmp");
         if std::fs::write(&tmp, text).is_ok() {

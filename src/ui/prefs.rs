@@ -20,15 +20,17 @@ pub enum PrefsTab {
     Views,
     Performance,
     Security,
+    Shortcuts,
     About,
 }
 
-const TABS: [(PrefsTab, &str, Glyph, [u8; 3]); 6] = [
+const TABS: [(PrefsTab, &str, Glyph, [u8; 3]); 7] = [
     (PrefsTab::General, "General", Glyph::Gear, [142, 142, 147]),
     (PrefsTab::Appearance, "Appearance", Glyph::Brush, [0, 122, 255]),
     (PrefsTab::Views, "Views", Glyph::Icons, [175, 82, 222]),
     (PrefsTab::Performance, "Performance", Glyph::Bolt, [255, 149, 0]),
     (PrefsTab::Security, "Privacy & Security", Glyph::Shield, [52, 120, 246]),
+    (PrefsTab::Shortcuts, "Shortcuts", Glyph::Gear, [88, 86, 214]),
     (PrefsTab::About, "About", Glyph::Info, [99, 99, 102]),
 ];
 
@@ -72,6 +74,7 @@ pub fn window(ctx: &egui::Context, s: &mut Shared) {
                     PrefsTab::Views => views(ui, &pal, st),
                     PrefsTab::Performance => performance(ui, &pal, st, s.started_renderer),
                     PrefsTab::Security => security(ui, &pal, st, &mut s.history),
+                    PrefsTab::Shortcuts => shortcuts(ui, &pal, st, &mut s.capturing_shortcut),
                     PrefsTab::About => about(ui, &pal, logo),
                 }
             });
@@ -462,4 +465,53 @@ fn about(ui: &mut egui::Ui, pal: &Palette, logo: egui::TextureId) {
         ui.add_space(4.0);
         ui.label(egui::RichText::new("Rust · egui · GPL-3.0-or-later").size(11.5).color(pal.text_dim));
     });
+}
+
+/// Every shortcut, editable: click a binding, then press the new key combination
+/// (Esc cancels, Backspace restores the default).
+fn shortcuts(ui: &mut egui::Ui, pal: &Palette, st: &mut Settings, capturing: &mut Option<&'static str>) {
+    use crate::core::keymap::{binding_text, format, ALL};
+    if let Some(id) = *capturing {
+        let pressed = ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*key, *modifiers)),
+                _ => None,
+            })
+        });
+        if let Some((key, mods)) = pressed {
+            match key {
+                egui::Key::Escape => {}
+                egui::Key::Backspace => {
+                    st.shortcuts.remove(id);
+                }
+                _ => {
+                    st.shortcuts.insert(id.to_string(), format(mods, key));
+                }
+            }
+            *capturing = None;
+        }
+    }
+    group(ui, pal, None, |ui| {
+        for (i, (_, id, label, default)) in ALL.iter().enumerate() {
+            if i > 0 {
+                row_separator(ui, pal);
+            }
+            row(ui, pal, tr(label), None, |ui| {
+                let recording = *capturing == Some(*id);
+                let text = if recording { tr("Press keys…").to_string() } else { binding_text(st, id, default) };
+                let btn = egui::Button::new(egui::RichText::new(text).monospace()).min_size(Vec2::new(150.0, 24.0));
+                if ui.add(btn).clicked() {
+                    *capturing = Some(id);
+                }
+            });
+        }
+    });
+    ui.label(
+        egui::RichText::new(tr("Click a shortcut and press the new keys. Esc cancels, Backspace restores the default."))
+            .size(11.5)
+            .color(pal.text_dim),
+    );
+    if ui.button(tr("Restore Defaults")).clicked() {
+        st.shortcuts.clear();
+    }
 }
