@@ -16,7 +16,7 @@ pub mod views;
 pub mod widgets;
 
 use crate::app::Shared;
-use crate::core::browser::{Action, Browser, Location};
+use crate::core::browser::{Action, Browser, Env, Location};
 use crate::core::settings::{View, ICON_RANGE, ROW_RANGE, THUMB_RANGE};
 use eframe::egui::{self, CornerRadius, Id, Key, Stroke, StrokeKind, ViewportCommand};
 use std::time::Duration;
@@ -31,6 +31,7 @@ pub fn draw_window(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, root: b
     let pal = s.pal;
     let anchor_before = b.anchor;
     s.drop_target = None;
+    s.item_rects.clear();
     let title = format!("{} — Nautix", b.loc.title());
     if title != b.title {
         ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
@@ -94,7 +95,12 @@ pub fn draw_window(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, root: b
 
     handle_drops(ctx, b, s, content, &mut actions);
     for a in actions {
-        b.apply(a, &s.settings, &mut s.clipboard, &mut s.new_windows);
+        let mut env =
+            Env { settings: &s.settings, clipboard: &mut s.clipboard, new_windows: &mut s.new_windows, jobs: &s.jobs, undo: &mut s.undo };
+        b.apply(a, &mut env);
+    }
+    if let Some(text) = b.copy_text.take() {
+        ctx.copy_text(text);
     }
     // Like Explorer: while a QuickLook preview is open, it follows the selection.
     if b.anchor != anchor_before && s.settings.use_quicklook {
@@ -108,6 +114,9 @@ pub fn draw_window(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, root: b
         s.settings.last_dir = p.display().to_string();
     }
 }
+
+/// Edge detector for Ctrl+V (see `osclip::ctrl_v_down`).
+static CTRL_V_WAS_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Keyboard shortcuts, Ctrl+wheel zoom and type-to-search.
 fn handle_input(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, actions: &mut Vec<Action>) {
@@ -207,6 +216,12 @@ fn handle_input(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, actions: &
         if i.consume_key(M::ALT, Key::Enter) || i.consume_key(M::COMMAND, Key::I) {
             actions.push(Action::Properties(b.anchor.filter(|v| b.selected.contains(v))));
         }
+        if i.consume_key(M::COMMAND, Key::Z) {
+            actions.push(Action::Undo);
+        }
+        if i.consume_key(M::COMMAND, Key::Y) || i.consume_key(M::COMMAND | M::SHIFT, Key::Z) {
+            actions.push(Action::Redo);
+        }
         if i.consume_key(M::NONE, Key::F2) {
             actions.push(Action::StartRename);
         }
@@ -223,17 +238,30 @@ fn handle_input(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, actions: &
             }
         }
         let mods = i.modifiers;
+        let mut pasted = false;
         for ev in &i.events {
             match ev {
                 egui::Event::Copy => actions.push(Action::Copy(false)),
                 egui::Event::Cut => actions.push(Action::Copy(true)),
-                egui::Event::Paste(_) => actions.push(Action::Paste),
+                egui::Event::Paste(_) => {
+                    if !pasted {
+                        actions.push(Action::Paste);
+                        pasted = true;
+                    }
+                }
                 egui::Event::Text(t) if is_dir && !mods.command && !mods.ctrl && !t.trim().is_empty() => {
                     b.search_focus = true;
                     b.search.push_str(t);
                 }
                 _ => {}
             }
+        }
+        let v_down = crate::core::osclip::ctrl_v_down() && i.focused;
+        if v_down && !CTRL_V_WAS_DOWN.swap(true, std::sync::atomic::Ordering::Relaxed) && !pasted {
+            actions.push(Action::Paste);
+        }
+        if !v_down {
+            CTRL_V_WAS_DOWN.store(false, std::sync::atomic::Ordering::Relaxed);
         }
         if n > 0 {
             let grid = st.view != View::List;
@@ -286,9 +314,11 @@ fn handle_drops(ctx: &egui::Context, b: &Browser, s: &mut Shared, content: egui:
                 let verb = if copy { crate::core::i18n::tr("Copy to") } else { crate::core::i18n::tr("Move to") };
                 text = format!("{verb} “{}” · {text}", crate::core::fsops::display_name(t));
             }
+            let count = paths.len();
             let p = ctx.layer_painter(fg);
+            let stack_bottom = draw_drag_stack(ctx, &p, s, pos, count);
             let g = p.layout_no_wrap(text, egui::FontId::proportional(12.5), egui::Color32::WHITE);
-            let r = egui::Rect::from_min_size(pos + egui::vec2(14.0, 12.0), g.size() + egui::vec2(20.0, 10.0));
+            let r = egui::Rect::from_min_size(egui::pos2(pos.x + 14.0, stack_bottom + 6.0), g.size() + egui::vec2(20.0, 10.0));
             p.rect_filled(r, CornerRadius::same(8), pal.accent);
             p.galley(r.min + egui::vec2(10.0, 5.0), g, egui::Color32::WHITE);
         }
@@ -298,6 +328,8 @@ fn handle_drops(ctx: &egui::Context, b: &Browser, s: &mut Shared, content: egui:
                 actions.push(Action::MoveItems { paths, dest, copy });
             }
             s.drag = None;
+            s.drag_flyers.clear();
+            s.drag_started_at = None;
         }
     }
     // Files dragged in from Explorer / another file manager.
@@ -320,4 +352,64 @@ fn handle_drops(ctx: &egui::Context, b: &Browser, s: &mut Shared, content: egui:
             actions.push(Action::ImportDropped(dropped));
         }
     }
+}
+
+const FLY_SECONDS: f32 = 0.22;
+const STACK_ICON: f32 = 46.0;
+
+/// The "fwoosh" when a drag starts: every visible dragged item flies from its
+/// place to the pointer while shrinking, then they sit as a small stack (max. 3)
+/// with a count badge that follows the pointer. Returns the stack's bottom edge.
+fn draw_drag_stack(ctx: &egui::Context, p: &egui::Painter, s: &mut Shared, pos: egui::Pos2, count: usize) -> f32 {
+    if s.drag_needs_capture {
+        s.drag_needs_capture = false;
+        let paths = s.drag.clone().unwrap_or_default();
+        s.drag_flyers = paths.iter().filter_map(|path| s.item_rects.get(path).map(|(r, e)| (e.clone(), *r))).take(12).collect();
+    }
+    let t = s.drag_started_at.map_or(1.0, |t0| (t0.elapsed().as_secs_f32() / FLY_SECONDS).min(1.0));
+    let ease = 1.0 - (1.0 - t).powi(3); // ease-out cubic
+    let lerp_rect = |a: egui::Rect, b: egui::Rect| {
+        egui::Rect::from_min_max(
+            egui::pos2(egui::lerp(a.min.x..=b.min.x, ease), egui::lerp(a.min.y..=b.min.y, ease)),
+            egui::pos2(egui::lerp(a.max.x..=b.max.x, ease), egui::lerp(a.max.y..=b.max.y, ease)),
+        )
+    };
+    let flyers = std::mem::take(&mut s.drag_flyers);
+    let base = pos + egui::vec2(18.0, 14.0);
+    // Paint back to front so the first item ends on top of the stack.
+    for (i, (entry, from)) in flyers.iter().enumerate().rev() {
+        if i >= 3 && t >= 1.0 {
+            continue; // landed: only three cards stay visible
+        }
+        let slot = i.min(2) as f32;
+        let to = egui::Rect::from_min_size(base + egui::vec2(slot * 5.0, -slot * 5.0), egui::Vec2::splat(STACK_ICON));
+        let r = lerp_rect(*from, to);
+        let thumb = (s.settings.thumbnails && !entry.is_dir && crate::core::thumbs::is_image(&entry.ext))
+            .then(|| s.thumbs.get(ctx, &entry.path))
+            .flatten();
+        match thumb {
+            Some((id, size)) => {
+                let ir = egui::Rect::from_center_size(r.center(), widgets::contain(size, r.size()));
+                p.rect_filled(ir.expand(2.0), CornerRadius::same(4), egui::Color32::WHITE);
+                p.image(id, ir, widgets::FULL_UV, egui::Color32::WHITE);
+            }
+            None => views::item_icon(ctx, p, r, entry, s, None),
+        }
+    }
+    s.drag_flyers = flyers;
+    // Count badge on the stack.
+    let stack = egui::Rect::from_min_size(base, egui::Vec2::splat(STACK_ICON));
+    if t >= 0.6 {
+        let c = stack.right_top() + egui::vec2(6.0, 2.0);
+        let label = count.to_string();
+        let g = p.layout_no_wrap(label, theme::bold(11.5), egui::Color32::WHITE);
+        let rad = (g.size().x / 2.0 + 6.0).max(10.0);
+        p.circle_filled(c, rad, s.pal.accent);
+        p.circle_stroke(c, rad, Stroke::new(1.5_f32, egui::Color32::WHITE));
+        p.galley(c - g.size() / 2.0, g, egui::Color32::WHITE);
+    }
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+    stack.bottom()
 }

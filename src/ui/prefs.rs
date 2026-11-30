@@ -271,6 +271,11 @@ fn views(ui: &mut egui::Ui, pal: &Palette, st: &mut Settings) {
             segmented(ui, pal, &mut st.view, &[(View::Icons, tr("Icons")), (View::List, tr("List")), (View::Gallery, tr("Thumbnails"))]);
         });
     });
+    group(ui, pal, Some(tr("Files")), |ui| {
+        row(ui, pal, tr("Show hidden files"), Some(tr("Also with Ctrl+H")), |ui| {
+            toggle(ui, pal, &mut st.show_hidden);
+        });
+    });
     group(ui, pal, Some(tr("Sizes")), |ui| {
         row(ui, pal, tr("Icon size"), None, |ui| slider(ui, &mut st.icon_size, ICON_RANGE, " px"));
         row_separator(ui, pal);

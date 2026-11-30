@@ -9,6 +9,8 @@
 //! - `history`  — recently visited folders for the address bar.
 //! - `props`    — file/folder properties and folder size scanning.
 //! - `quicklook` — Space-bar preview through the QuickLook app.
+//! - `ops`      — background file operations with undo / redo.
+//! - `osclip`   — system clipboard for files (works with Explorer).
 //! - `ipc`      — single-instance hand-off so extra windows share one process.
 //! - `sysicons` — the OS icon theme (Windows Shell icons), cached per file type.
 //! - `integration` — register Nautix as the default file manager.
@@ -19,6 +21,8 @@ pub mod history;
 pub mod i18n;
 pub mod integration;
 pub mod ipc;
+pub mod ops;
+pub mod osclip;
 pub mod props;
 pub mod quicklook;
 pub mod settings;

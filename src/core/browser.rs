@@ -3,6 +3,8 @@
 
 use crate::core::fsops::{self, Entry};
 use crate::core::i18n::{tr, trf};
+use crate::core::ops::{self, Done, Jobs, Kind, Op, UndoStack};
+use crate::core::osclip;
 use crate::core::props::{FolderScan, Info};
 use crate::core::quicklook;
 use crate::core::settings::{Settings, SortKey};
@@ -88,6 +90,8 @@ pub enum Action {
     MoveToNewFolder,
     /// Files dropped from another app (e.g. Explorer): copied into this folder.
     ImportDropped(Vec<PathBuf>),
+    Undo,
+    Redo,
     NativeProperties(PathBuf),
     /// Space bar preview of an item.
     Preview(usize),
@@ -96,7 +100,22 @@ pub enum Action {
 /// Files copied or cut, shared by every window.
 pub type Clipboard = Option<(Vec<PathBuf>, bool)>;
 
+/// Everything an action may need besides the window's own state.
+pub struct Env<'a> {
+    pub settings: &'a Settings,
+    pub clipboard: &'a mut Clipboard,
+    pub new_windows: &'a mut Vec<Location>,
+    pub jobs: &'a Jobs,
+    pub undo: &'a mut UndoStack,
+}
+
+static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 pub struct Browser {
+    /// Identifies this window when background operations report back.
+    pub id: u64,
+    /// Text to put on the clipboard (set by Copy/Cut, consumed by the UI).
+    pub copy_text: Option<String>,
     pub loc: Location,
     pub entries: Vec<Entry>,
     /// Indices into `entries` after filtering and sorting.
@@ -128,6 +147,8 @@ pub struct Browser {
 impl Browser {
     pub fn new(loc: Location, s: &Settings) -> Self {
         let mut b = Browser {
+            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            copy_text: None,
             loc: Location::Computer,
             entries: Vec::new(),
             visible: Vec::new(),
@@ -357,7 +378,8 @@ impl Browser {
 
     // ------------------------------------------------------------ actions
 
-    pub fn apply(&mut self, a: Action, s: &Settings, clip: &mut Clipboard, new_windows: &mut Vec<Location>) {
+    pub fn apply(&mut self, a: Action, env: &mut Env) {
+        let s = env.settings;
         match a {
             Action::Navigate(l) => self.navigate(l, s),
             Action::Open(vi) => self.open(vi, s),
@@ -375,7 +397,7 @@ impl Browser {
             Action::Forward => self.go_forward(s),
             Action::Up => self.go_up(s),
             Action::Refresh => self.reload(s),
-            Action::Trash => self.trash(s),
+            Action::Trash => self.trash(env),
             Action::ToggleSelectMode => {
                 self.select_mode = !self.select_mode;
                 self.marked.clear();
@@ -388,26 +410,38 @@ impl Browser {
                 }
             }
             Action::ClearMarks => self.marked.clear(),
-            Action::MoveItems { paths, dest, copy } => self.move_items(&paths, &dest, copy, s),
+            Action::MoveItems { paths, dest, copy } => self.transfer(paths, dest, copy, env),
             Action::MoveTargetsTo(dest) => {
                 let paths = self.targets();
-                self.move_items(&paths, &dest, false, s);
+                self.transfer(paths, dest, false, env);
             }
-            Action::MoveToNewFolder => self.move_to_new_folder(s),
+            Action::MoveToNewFolder => self.move_to_new_folder(env),
             Action::ImportDropped(paths) => {
                 if let Some(dir) = self.loc.dir().map(Path::to_path_buf) {
-                    self.move_items(&paths, &dir, true, s);
+                    self.transfer(paths, dir, true, env);
                 }
             }
+            Action::Undo => match env.undo.take_undo() {
+                Some(op) => self.run_history(op, Kind::Undo, env),
+                None => self.notify(tr("Nothing to undo").into()),
+            },
+            Action::Redo => match env.undo.take_redo() {
+                Some(op) => self.run_history(op, Kind::Redo, env),
+                None => self.notify(tr("Nothing to redo").into()),
+            },
             Action::Copy(cut) => {
                 let paths = self.targets();
                 if !paths.is_empty() {
                     let msg = if cut { "{n} item(s) cut" } else { "{n} item(s) copied" };
                     self.notify(trf(msg, &[("n", paths.len().to_string())]));
-                    *clip = Some((paths, cut));
+                    // System clipboard too, so Explorer can paste it (and egui sees Ctrl+V).
+                    if !osclip::write_files(&paths, cut) {
+                        self.copy_text = Some(paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n"));
+                    }
+                    *env.clipboard = Some((paths, cut));
                 }
             }
-            Action::Paste => self.paste(s, clip),
+            Action::Paste => self.paste(env),
             Action::StartRename => {
                 if let Some(p) = self.selected_paths().into_iter().next() {
                     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -427,7 +461,11 @@ impl Browser {
                     return;
                 }
                 let to = dir.join(&name);
-                self.finish_dialog(std::fs::create_dir(&to).map(|_| to), s);
+                let res = std::fs::create_dir(&to).map(|_| to.clone());
+                if res.is_ok() {
+                    env.undo.record(Op::Created(to));
+                }
+                self.finish_dialog(res, s);
             }
             Action::Rename(from, name) => {
                 if fsops::validate_name(&name).is_some() {
@@ -438,8 +476,11 @@ impl Browser {
                 let res = if to.exists() && !same {
                     Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, tr("An item with that name already exists")))
                 } else {
-                    std::fs::rename(&from, &to).map(|_| to)
+                    std::fs::rename(&from, &to).map(|_| to.clone())
                 };
+                if res.is_ok() && from != to {
+                    env.undo.record(Op::Renamed { from, to });
+                }
                 self.finish_dialog(res, s);
             }
             Action::OpenTerminal => {
@@ -450,7 +491,7 @@ impl Browser {
                     }
                 }
             }
-            Action::NewWindow => new_windows.push(self.loc.clone()),
+            Action::NewWindow => env.new_windows.push(self.loc.clone()),
             Action::Properties(vi) => {
                 let path = match vi {
                     Some(vi) => self.entry(vi).map(|e| e.path.clone()),
@@ -496,47 +537,79 @@ impl Browser {
         }
     }
 
-    fn trash(&mut self, s: &Settings) {
+    /// Hides items immediately (the disk work happens in the background), so
+    /// deleting or moving feels instant.
+    fn hide_now(&mut self, paths: &[PathBuf], s: &Settings) {
+        let before = self.entries.len();
+        self.entries.retain(|e| !paths.contains(&e.path));
+        if self.entries.len() != before {
+            self.refilter(s);
+        }
+    }
+
+    fn trash(&mut self, env: &mut Env) {
         let paths = self.targets();
-        self.marked.retain(|m| !paths.contains(m));
         if paths.is_empty() {
             return;
         }
-        match trash::delete_all(&paths) {
-            Ok(()) => self.notify(trf("{n} item(s) moved to Trash", &[("n", paths.len().to_string())])),
-            Err(e) => self.notify(format!("{}: {e}", tr("Could not move to Trash"))),
-        }
-        self.reload(s);
-        self.selected.clear();
+        self.marked.retain(|m| !paths.contains(m));
+        self.hide_now(&paths, env.settings);
+        let id = self.id;
+        env.jobs.run(move || {
+            let n = paths.len().to_string();
+            match ops::trash(&paths) {
+                Ok(op) => Done {
+                    browser: id,
+                    kind: Kind::Do,
+                    op: Some(op),
+                    message: trf("{n} item(s) moved to Trash", &[("n", n)]),
+                    select: None,
+                },
+                Err(e) => {
+                    Done { browser: id, kind: Kind::Do, op: None, message: format!("{}: {e}", tr("Could not move to Trash")), select: None }
+                }
+            }
+        });
     }
 
-    /// Moves (or copies) `paths` into `dest`, never overwriting. Checked items that
-    /// were moved are unchecked.
-    fn move_items(&mut self, paths: &[PathBuf], dest: &Path, copy: bool, s: &Settings) {
-        let mut moved = 0;
-        let mut errors = 0;
-        for src in paths {
-            if src.parent() == Some(dest) && !copy {
-                continue;
-            }
-            match fsops::paste(src, dest, !copy) {
-                Ok(()) => moved += 1,
-                Err(_) => errors += 1,
-            }
+    /// Moves (or copies) `paths` into `dest` in the background, never overwriting.
+    fn transfer(&mut self, paths: Vec<PathBuf>, dest: PathBuf, copy: bool, env: &mut Env) {
+        if paths.is_empty() {
+            return;
         }
         if !copy {
             self.marked.retain(|m| !paths.contains(m));
+            if self.loc.dir() != Some(dest.as_path()) {
+                self.hide_now(&paths, env.settings);
+            }
         }
-        if errors > 0 {
-            self.notify(trf("{n} item(s) could not be moved", &[("n", errors.to_string())]));
-        } else if moved > 0 {
-            let msg = if copy { "{n} item(s) copied to “{dest}”" } else { "{n} item(s) moved to “{dest}”" };
-            self.notify(trf(msg, &[("n", moved.to_string()), ("dest", fsops::display_name(dest))]));
-        }
-        self.reload(s);
+        let id = self.id;
+        env.jobs.run(move || {
+            let (op, errors) = ops::transfer(&paths, &dest, copy);
+            let done = op.as_ref().map_or(0, |o| match o {
+                Op::Moved(v) => v.len(),
+                Op::Copied { created, .. } => created.len(),
+                _ => 0,
+            });
+            let message = if errors > 0 {
+                trf("{n} item(s) could not be moved", &[("n", errors.to_string())])
+            } else {
+                let msg = if copy { "{n} item(s) copied to “{dest}”" } else { "{n} item(s) moved to “{dest}”" };
+                trf(msg, &[("n", done.to_string()), ("dest", fsops::display_name(&dest))])
+            };
+            Done { browser: id, kind: Kind::Do, op, message, select: None }
+        });
     }
 
-    fn move_to_new_folder(&mut self, s: &Settings) {
+    fn run_history(&mut self, op: Op, kind: Kind, env: &mut Env) {
+        let id = self.id;
+        env.jobs.run(move || {
+            let (op, message) = if kind == Kind::Undo { ops::undo(op) } else { ops::redo(op) };
+            Done { browser: id, kind, op, message, select: None }
+        });
+    }
+
+    fn move_to_new_folder(&mut self, env: &mut Env) {
         let Some(dir) = self.loc.dir().map(Path::to_path_buf) else { return };
         let paths = self.targets();
         if paths.is_empty() {
@@ -554,25 +627,47 @@ impl Browser {
             self.notify(e.to_string());
             return;
         }
-        self.move_items(&paths, &folder, false, s);
+        self.marked.retain(|m| !paths.contains(m));
+        self.hide_now(&paths, env.settings);
+        self.reload(env.settings);
         if let Some(vi) = self.visible.iter().position(|&i| self.entries[i].path == folder) {
             self.select_only(vi);
         }
         let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        self.dialog = Some(Dialog::Rename(folder, name));
+        self.dialog = Some(Dialog::Rename(folder.clone(), name));
         self.dialog_focus = true;
+        let id = self.id;
+        env.jobs.run(move || {
+            let (moved, errors) = ops::transfer(&paths, &folder, false);
+            let mut batch = vec![Op::Created(folder.clone())];
+            batch.extend(moved);
+            let message = if errors > 0 { trf("{n} item(s) could not be moved", &[("n", errors.to_string())]) } else { String::new() };
+            Done { browser: id, kind: Kind::Do, op: Some(Op::Batch(batch)), message, select: None }
+        });
     }
 
-    fn paste(&mut self, s: &Settings, clip: &mut Clipboard) {
-        let (Some(dir), Some((paths, cut))) = (self.loc.dir().map(Path::to_path_buf), clip.clone()) else { return };
-        let errors = paths.iter().filter(|src| fsops::paste(src, &dir, cut).is_err()).count();
+    /// Pastes from the system clipboard (files copied here or in Explorer), falling
+    /// back to Nautix's own clipboard.
+    fn paste(&mut self, env: &mut Env) {
+        let Some(dir) = self.loc.dir().map(Path::to_path_buf) else { return };
+        let Some((paths, cut)) = osclip::read_files().or_else(|| env.clipboard.clone()) else { return };
         if cut {
-            *clip = None;
+            *env.clipboard = None;
         }
-        if errors > 0 {
-            self.notify(trf("{n} item(s) could not be pasted", &[("n", errors.to_string())]));
+        self.transfer(paths, dir, !cut, env);
+    }
+
+    /// Applies the result of a background operation started by this window.
+    pub fn finish_job(&mut self, done: &Done, s: &Settings) {
+        if !done.message.is_empty() {
+            self.notify(done.message.clone());
         }
-        self.reload(s);
+        if let Some(p) = &done.select {
+            if let Some(vi) = self.visible.iter().position(|&i| self.entries[i].path == *p) {
+                self.select_only(vi);
+            }
+        }
+        let _ = s;
     }
 
     fn finish_dialog(&mut self, res: std::io::Result<PathBuf>, s: &Settings) {

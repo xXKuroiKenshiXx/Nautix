@@ -33,6 +33,8 @@ pub struct Shared {
     pub clipboard: Clipboard,
     pub thumbs: Thumbs,
     pub history: crate::core::history::History,
+    pub jobs: crate::core::ops::Jobs,
+    pub undo: crate::core::ops::UndoStack,
     pub sysicons: SysIcons,
     /// Whether Nautix is registered as the default file manager (read at startup / after toggling).
     pub default_fm: bool,
@@ -57,6 +59,12 @@ pub struct Shared {
     pub drop_target: Option<PathBuf>,
     /// Interface scale while its slider is being dragged (applied on release).
     pub scale_edit: Option<f32>,
+    /// Where each visible item's icon was drawn this frame (start points of the drag animation).
+    pub item_rects: HashMap<PathBuf, (egui::Rect, crate::core::fsops::Entry)>,
+    /// Icons flying from their place to the pointer when a drag starts.
+    pub drag_flyers: Vec<(crate::core::fsops::Entry, egui::Rect)>,
+    pub drag_started_at: Option<std::time::Instant>,
+    pub drag_needs_capture: bool,
     pub pal: Palette,
 }
 
@@ -134,6 +142,11 @@ impl NautixApp {
             clipboard: None,
             thumbs: Thumbs::new(&cc.egui_ctx),
             history: crate::core::history::History::load(),
+            jobs: {
+                let ctx = cc.egui_ctx.clone();
+                crate::core::ops::Jobs::new(move || ctx.request_repaint())
+            },
+            undo: crate::core::ops::UndoStack::default(),
             sysicons: SysIcons::new(&cc.egui_ctx),
             default_fm: crate::core::integration::is_default(),
             integration_error: None,
@@ -149,6 +162,10 @@ impl NautixApp {
             drag: None,
             drop_target: None,
             scale_edit: None,
+            item_rects: HashMap::new(),
+            drag_flyers: Vec::new(),
+            drag_started_at: None,
+            drag_needs_capture: false,
             pal: Palette::new(false, ACCENTS[0].1),
         };
         shared.rebuild_places();
@@ -211,6 +228,32 @@ impl NautixApp {
         }
     }
 
+    /// Background file operations that finished: record them for undo, tell the
+    /// window that started them, and refresh every window (they may show the folders).
+    fn finish_jobs(&mut self) {
+        let finished = self.shared.jobs.poll();
+        if finished.is_empty() {
+            return;
+        }
+        for done in &finished {
+            if let Some(op) = done.op.clone() {
+                self.shared.undo.file(done.kind, op);
+            }
+        }
+        self.for_each_browser(|b, s| b.reload(s));
+        for done in &finished {
+            let settings = &self.shared.settings;
+            if self.main.id == done.browser {
+                self.main.finish_job(done, settings);
+            }
+            for w in &mut self.extra {
+                if w.browser.id == done.browser {
+                    w.browser.finish_job(done, settings);
+                }
+            }
+        }
+    }
+
     fn open_requested_windows(&mut self) {
         if let Some(rx) = &self.ipc {
             while let Ok(dir) = rx.try_recv() {
@@ -261,6 +304,7 @@ impl eframe::App for NautixApp {
             });
         }
         self.extra.retain(|w| w.open);
+        self.finish_jobs();
 
         // New windows appear one frame after they are requested: re-apply the
         // native frame settings for a few frames whenever the window count changes.

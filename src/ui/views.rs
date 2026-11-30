@@ -42,7 +42,7 @@ pub fn content(ui: &mut egui::Ui, b: &mut Browser, s: &mut Shared, actions: &mut
 }
 
 fn background_menu(bg: &egui::Response, b: &Browser, s: &mut Shared, actions: &mut Vec<Action>) {
-    let has_clip = s.clipboard.is_some();
+    let has_clip = s.clipboard.is_some() || crate::core::osclip::has_files();
     let checked = if b.select_mode { b.marked.len() } else { 0 };
     bg.context_menu(|ui| {
         if checked > 0 {
@@ -135,6 +135,8 @@ fn drag_source(resp: &egui::Response, vi: usize, e: &Entry, b: &mut Browser, s: 
         b.selected_paths()
     };
     s.drag = Some(paths);
+    s.drag_started_at = Some(std::time::Instant::now());
+    s.drag_needs_capture = true;
 }
 
 /// Selection-mode check badge (blue circle with a tick, or an empty ring).
@@ -174,7 +176,7 @@ fn item_response(ui: &egui::Ui, resp: &egui::Response, vi: usize, b: &mut Browse
         b.click_item(vi, false, false);
     }
     let one = b.selected.len() == 1 && !(b.select_mode && !b.marked.is_empty());
-    let has_clip = s.clipboard.is_some();
+    let has_clip = s.clipboard.is_some() || crate::core::osclip::has_files();
     resp.context_menu(|ui| {
         move_to_menu(ui, s, actions);
         let mut item = |ui: &mut egui::Ui, enabled: bool, label: &'static str, a: Action| {
@@ -271,6 +273,7 @@ fn grid(ui: &mut egui::Ui, b: &mut Browser, s: &mut Shared, actions: &mut Vec<Ac
                 let grow = ui.ctx().animate_bool_with_time(ui.id().with(("grow", &e.path)), marked, 0.14);
                 let icon_rect =
                     Rect::from_center_size(Pos2::new(r.center().x, r.top() + 8.0 + icon / 2.0), Vec2::splat(icon * (1.0 + 0.07 * grow)));
+                s.item_rects.insert(e.path.clone(), (icon_rect, e.clone()));
                 if e.is_dir {
                     crate::ui::chrome::file_drop_target(ui, r, &e.path, s.drag.as_deref(), &mut s.drop_target, &pal);
                 }
@@ -446,6 +449,7 @@ fn list(ui: &mut egui::Ui, b: &mut Browser, s: &mut Shared, actions: &mut Vec<Ac
             }
             let (fg, dim) = if sel { (Color32::WHITE, Color32::from_white_alpha(215)) } else { (pal.text, pal.text_dim) };
             let icon = Rect::from_center_size(Pos2::new(r.left() + 16.0, r.center().y), Vec2::splat((row_h - 6.0).min(22.0)));
+            s.item_rects.insert(e.path.clone(), (icon, e.clone()));
             match thumb(&ctx, &e, s) {
                 Some((id, size)) => {
                     p.image(id, Rect::from_center_size(icon.center(), contain(size, icon.size())), FULL_UV, Color32::WHITE);

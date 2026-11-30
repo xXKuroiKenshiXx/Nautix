@@ -659,6 +659,9 @@ pub fn bottom(ui: &mut egui::Ui, b: &mut Browser, s: &mut Shared, actions: &mut 
             } else {
                 trf("{n} item(s)", &[("n", n.to_string())])
             };
+            if s.jobs.busy() {
+                t.push_str(&format!(" · {}", tr("Working…")));
+            }
             if let Some(f) = b.free {
                 t.push_str(&format!(", {}", trf("{size} available", &[("size", fsops::human_size(f))])));
             }
@@ -735,8 +738,23 @@ pub fn fix_native_frames() {
     #[link(name = "dwmapi")]
     extern "system" {
         fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const c_void, size: u32) -> i32;
+        fn DwmEnableBlurBehindWindow(hwnd: isize, blur: *const BlurBehind) -> i32;
+    }
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn CreateRectRgn(x1: i32, y1: i32, x2: i32, y2: i32) -> isize;
+        fn DeleteObject(obj: isize) -> i32;
+    }
+    #[repr(C)]
+    struct BlurBehind {
+        flags: u32,
+        enable: i32,
+        region: isize,
+        transition_on_maximized: i32,
     }
     use std::ffi::c_void;
+    const DWM_BB_ENABLE: u32 = 0x1;
+    const DWM_BB_BLURREGION: u32 = 0x2;
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
     const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWCP_DONOTROUND: u32 = 1;
@@ -752,6 +770,13 @@ pub fn fix_native_frames() {
                 let border = DWMWA_COLOR_NONE;
                 DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners as *const u32 as *const c_void, 4);
                 DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border as *const u32 as *const c_void, 4);
+                // Per-pixel transparency for the OpenGL surface: an empty blur region
+                // makes DWM honour the alpha channel. winit does this for the first
+                // window only; windows opened later would show black corners without it.
+                let region = CreateRectRgn(0, 0, -1, -1);
+                let bb = BlurBehind { flags: DWM_BB_ENABLE | DWM_BB_BLURREGION, enable: 1, region, transition_on_maximized: 0 };
+                DwmEnableBlurBehindWindow(hwnd, &bb);
+                DeleteObject(region);
             }
         }
         1

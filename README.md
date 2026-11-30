@@ -68,7 +68,8 @@ Linux needs: `libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-d
 | Space | Preview (QuickLook or built-in) |
 | Alt+Enter or Ctrl+I | Properties |
 | F2 / Delete | Rename / move to Trash |
-| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste (also with Explorer) |
+| Ctrl+Z / Ctrl+Y | Undo / redo |
 | Ctrl+H | Show hidden files |
 | Esc (selection mode) | Uncheck everything |
 | Ctrl+, | Settings |
@@ -89,6 +90,8 @@ Read in this order. `core/` never draws; `ui/` never touches the disk directly â
 | `src/core/i18n.rs` | English / Spanish, auto-detected from the OS. |
 | `src/core/props.rs` | Properties and background folder-size scan. |
 | `src/core/quicklook.rs` | Talks to QuickLook over its per-user named pipe. |
+| `src/core/ops.rs` | Background file operations with undo / redo. |
+| `src/core/osclip.rs` | System file clipboard (CF_HDROP), shared with Explorer. |
 | `src/core/ipc.rs` | Hands extra launches to the running instance. |
 | `src/core/sysicons.rs` | System icon theme (Windows Shell icons, cached per type). |
 | `src/core/integration.rs` | Default file manager registration (HKCU / xdg-mime). |

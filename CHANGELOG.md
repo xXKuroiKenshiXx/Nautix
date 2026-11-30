@@ -5,7 +5,18 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+- Undo / redo for move, copy, paste, rename, new folder and Move to Trash (Ctrl+Z / Ctrl+Y).
+- Cut, copy and paste work with Explorer in both directions (system file clipboard).
+- Drag animation: dragged items fly to the pointer and stack with a count badge.
+- "Show hidden files" in Settings → Views.
+
+### Changed
+- File operations run in the background; moved or deleted items disappear instantly.
+
 ### Fixed
+- Ctrl+V did nothing after Ctrl+X / Ctrl+C when the clipboard held no text.
+- Windows opened later showed black corners instead of transparent ones.
 - Windows opened while Nautix was already running showed a second, darker border around the rounded corners.
 - Settings now opens in the window it was requested from (it used to open only in the first window, even when minimized).
 

@@ -332,23 +332,42 @@ fn unique_target(dir: &Path, src: &Path) -> PathBuf {
 }
 
 /// Copies (or moves, when `cut`) `src` into `dir`, never overwriting existing items.
-pub fn paste(src: &Path, dir: &Path, cut: bool) -> io::Result<()> {
+/// Returns where the item ended up.
+pub fn paste(src: &Path, dir: &Path, cut: bool) -> io::Result<PathBuf> {
     if cut && src.parent() == Some(dir) {
-        return Ok(());
+        return Ok(src.to_path_buf());
     }
     if src.is_dir() && dir.starts_with(src) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "cannot paste a folder into itself"));
     }
     let target = unique_target(dir, src);
     if cut && std::fs::rename(src, &target).is_ok() {
-        return Ok(());
+        return Ok(target);
     }
     copy_recursive(src, &target)?;
     if cut {
         let meta = std::fs::symlink_metadata(src)?;
         if meta.is_dir() { std::fs::remove_dir_all(src) } else { std::fs::remove_file(src) }?;
     }
-    Ok(())
+    Ok(target)
+}
+
+/// Moves `src` to exactly `dst` (used by undo/redo). Fails if `dst` exists.
+pub fn move_exact(src: &Path, dst: &Path) -> io::Result<()> {
+    if dst.exists() {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "destination exists"));
+    }
+    if std::fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    // Different drive: copy, then remove the original.
+    copy_recursive(src, dst)?;
+    let meta = std::fs::symlink_metadata(src)?;
+    if meta.is_dir() {
+        std::fs::remove_dir_all(src)
+    } else {
+        std::fs::remove_file(src)
+    }
 }
 
 /// Recursive copy that never follows symbolic links / junctions, so a crafted
