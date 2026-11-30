@@ -27,9 +27,15 @@ pub const STATUS_H: f32 = 24.0;
 
 /// Draws one complete window. `root` is the main viewport (hosts the Settings window).
 pub fn draw_window(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, root: bool) {
+    // Minimized windows draw nothing: with many windows open, only the visible
+    // ones cost CPU/GPU time (all windows share one process and repaint together).
+    if ctx.input(|i| i.viewport().minimized.unwrap_or(false)) {
+        return;
+    }
     let vid = ctx.viewport_id();
     let pal = s.pal;
     let anchor_before = b.anchor;
+    b.tick(&s.settings);
     s.drop_target = None;
     s.item_rects.clear();
     let title = format!("{} — Nautix", b.loc.title());
@@ -115,6 +121,44 @@ pub fn draw_window(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, root: b
     }
 }
 
+const ICON_STEPS: [f32; 8] = [32.0, 40.0, 48.0, 64.0, 80.0, 96.0, 128.0, 160.0];
+const THUMB_STEPS: [f32; 7] = [96.0, 128.0, 160.0, 200.0, 256.0, 320.0, 360.0];
+const ROW_STEPS: [f32; 6] = [20.0, 24.0, 28.0, 32.0, 38.0, 44.0];
+
+/// Next / previous size in `steps` from `value` (`dir` > 0 = bigger).
+fn step(steps: &[f32], value: f32, dir: f32) -> f32 {
+    if dir > 0.0 {
+        steps.iter().copied().find(|s| *s > value + 0.5).unwrap_or(steps[steps.len() - 1])
+    } else {
+        steps.iter().rev().copied().find(|s| *s < value - 0.5).unwrap_or(steps[0])
+    }
+}
+
+/// Ctrl + mouse wheel. Default: instant jumps between sizes (like Explorer), one per
+/// wheel notch. Optional: egui's smoothed zoom, which animates over several frames.
+fn zoom_with_wheel(ctx: &egui::Context, st: &mut crate::core::settings::Settings) {
+    if st.smooth_zoom {
+        let zoom = ctx.input(|i| i.zoom_delta());
+        if zoom != 1.0 {
+            match st.view {
+                View::Icons => st.icon_size = (st.icon_size * zoom).clamp(*ICON_RANGE.start(), *ICON_RANGE.end()),
+                View::Gallery => st.thumb_size = (st.thumb_size * zoom).clamp(*THUMB_RANGE.start(), *THUMB_RANGE.end()),
+                View::List => st.list_row = (st.list_row * zoom).clamp(*ROW_RANGE.start(), *ROW_RANGE.end()),
+            }
+        }
+        return;
+    }
+    let (ctrl, raw) = ctx.input(|i| (i.modifiers.command || i.modifiers.ctrl, i.raw_scroll_delta.y));
+    if !ctrl || raw == 0.0 {
+        return;
+    }
+    match st.view {
+        View::Icons => st.icon_size = step(&ICON_STEPS, st.icon_size, raw),
+        View::Gallery => st.thumb_size = step(&THUMB_STEPS, st.thumb_size, raw),
+        View::List => st.list_row = step(&ROW_STEPS, st.list_row, raw),
+    }
+}
+
 /// Edge detector for Ctrl+V (see `osclip::ctrl_v_down`).
 static CTRL_V_WAS_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -125,14 +169,8 @@ fn handle_input(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, actions: &
         return;
     }
     // Ctrl + mouse wheel (or trackpad pinch) resizes icons / thumbnails / rows.
-    let zoom = ctx.input(|i| i.zoom_delta());
-    if zoom != 1.0 && !s.prefs_open {
-        let st = &mut s.settings;
-        match st.view {
-            View::Icons => st.icon_size = (st.icon_size * zoom).clamp(*ICON_RANGE.start(), *ICON_RANGE.end()),
-            View::Gallery => st.thumb_size = (st.thumb_size * zoom).clamp(*THUMB_RANGE.start(), *THUMB_RANGE.end()),
-            View::List => st.list_row = (st.list_row * zoom).clamp(*ROW_RANGE.start(), *ROW_RANGE.end()),
-        }
+    if !s.prefs_open {
+        zoom_with_wheel(ctx, &mut s.settings);
     }
     let typing = ctx.wants_keyboard_input();
     let n = b.visible.len();

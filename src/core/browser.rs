@@ -116,6 +116,15 @@ pub struct Browser {
     pub id: u64,
     /// Text to put on the clipboard (set by Copy/Cut, consumed by the UI).
     pub copy_text: Option<String>,
+    /// Recently listed folders, for instant Back / Forward (refreshed right after).
+    cache: std::collections::HashMap<PathBuf, Vec<Entry>>,
+    cache_order: std::collections::VecDeque<PathBuf>,
+    /// Re-read the folder on the next frame (after showing a cached listing).
+    refresh_pending: bool,
+    /// Rubber-band selection: where the drag started, and what was selected before.
+    pub band: Option<(eframe::egui::Pos2, HashSet<usize>, Vec<PathBuf>)>,
+    /// Hit areas of the items drawn this frame (visible index, rect).
+    pub hit_rects: Vec<(usize, eframe::egui::Rect)>,
     pub loc: Location,
     pub entries: Vec<Entry>,
     /// Indices into `entries` after filtering and sorting.
@@ -149,6 +158,11 @@ impl Browser {
         let mut b = Browser {
             id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             copy_text: None,
+            cache: std::collections::HashMap::new(),
+            cache_order: std::collections::VecDeque::new(),
+            refresh_pending: false,
+            band: None,
+            hit_rects: Vec::new(),
             loc: Location::Computer,
             entries: Vec::new(),
             visible: Vec::new(),
@@ -190,6 +204,33 @@ impl Browser {
     // ------------------------------------------------------------ loading
 
     fn load(&mut self, loc: Location, s: &Settings) -> bool {
+        self.load_with(loc, s, false)
+    }
+
+    /// Keeps a copy of a folder listing (bounded by Settings → Memory use).
+    fn remember(&mut self, dir: &Path, entries: &[Entry], s: &Settings) {
+        let max = s.memory.folders();
+        if max == 0 {
+            return;
+        }
+        if self.cache.insert(dir.to_path_buf(), entries.to_vec()).is_none() {
+            self.cache_order.push_back(dir.to_path_buf());
+        }
+        while self.cache_order.len() > max {
+            if let Some(old) = self.cache_order.pop_front() {
+                self.cache.remove(&old);
+            }
+        }
+    }
+
+    /// Runs the deferred re-read after a cached listing was shown. Call once per frame.
+    pub fn tick(&mut self, s: &Settings) {
+        if std::mem::take(&mut self.refresh_pending) {
+            self.reload(s);
+        }
+    }
+
+    fn load_with(&mut self, loc: Location, s: &Settings, fresh: bool) -> bool {
         match &loc {
             Location::Computer => {
                 self.entries.clear();
@@ -201,8 +242,14 @@ impl Browser {
                 self.volumes_rx = Some(rx);
                 self.free = None;
             }
+            Location::Dir(p) if !fresh && self.cache.contains_key(p) => {
+                // Show the remembered listing now; re-read it on the next frame.
+                self.entries = self.cache[p].clone();
+                self.refresh_pending = true;
+            }
             Location::Dir(p) => match fsops::list_dir(p) {
                 Ok(entries) => {
+                    self.remember(p, &entries, s);
                     self.entries = entries;
                     self.free = volumes::free_space(p);
                 }
@@ -266,7 +313,7 @@ impl Browser {
         let sel: HashSet<PathBuf> = self.selected_paths().into_iter().collect();
         let search = std::mem::take(&mut self.search);
         let loc = self.loc.clone();
-        self.load(loc, s);
+        self.load_with(loc, s, true);
         self.search = search;
         self.refilter(s);
         for (vi, &ei) in self.visible.iter().enumerate() {

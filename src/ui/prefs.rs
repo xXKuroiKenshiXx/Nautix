@@ -3,7 +3,7 @@
 
 use crate::app::Shared;
 use crate::core::i18n::{tr, Lang};
-use crate::core::settings::{ButtonStyle, WindowSize, WINDOW_H, WINDOW_W};
+use crate::core::settings::{ButtonStyle, MemoryUse, WindowSize, WINDOW_H, WINDOW_W};
 use crate::core::settings::{
     IconTheme, RendererKind, Settings, SortKey, StartIn, ThemeMode, View, ACCENTS, ICON_RANGE, ROW_RANGE, THUMB_RANGE,
 };
@@ -234,6 +234,11 @@ fn appearance(ui: &mut egui::Ui, pal: &Palette, st: &mut Settings, scale_edit: &
             segmented(ui, pal, &mut st.buttons_left, &[(true, tr("Left")), (false, tr("Right"))]);
         });
     });
+    group(ui, pal, Some(tr("Zoom")), |ui| {
+        row(ui, pal, tr("Animate Ctrl + mouse wheel"), Some(tr("Off: jumps between sizes instantly, like Explorer")), |ui| {
+            toggle(ui, pal, &mut st.smooth_zoom);
+        });
+    });
     group(ui, pal, Some(tr("Window")), |ui| {
         row(ui, pal, tr("Corner radius"), None, |ui| slider(ui, &mut st.corner_radius, 0.0..=24.0, " px"));
         row_separator(ui, pal);
@@ -279,7 +284,11 @@ fn appearance(ui: &mut egui::Ui, pal: &Palette, st: &mut Settings, scale_edit: &
         }
     });
     group(ui, pal, Some(tr("Bars")), |ui| {
-        row(ui, pal, tr("Show Path Bar"), None, |ui| {
+        row(ui, pal, tr("Show Address Bar (top)"), Some(tr("Clickable path at the top; off shows just the folder name")), |ui| {
+            toggle(ui, pal, &mut st.show_addressbar);
+        });
+        row_separator(ui, pal);
+        row(ui, pal, tr("Show Path Bar (bottom)"), None, |ui| {
             toggle(ui, pal, &mut st.show_pathbar);
         });
         row_separator(ui, pal);
@@ -355,6 +364,21 @@ fn performance(ui: &mut egui::Ui, pal: &Palette, st: &mut Settings, started: Ren
         ui.add_space(8.0);
     }
     group(ui, pal, Some(tr("Memory")), |ui| {
+        row(
+            ui,
+            pal,
+            tr("Memory use"),
+            Some(tr("More keeps more previews, icons and folders ready: Back/Forward and scrolling feel instant")),
+            |ui| {
+                segmented(
+                    ui,
+                    pal,
+                    &mut st.memory,
+                    &[(MemoryUse::Low, tr("Low")), (MemoryUse::Normal, tr("Normal")), (MemoryUse::High, tr("High"))],
+                );
+            },
+        );
+        row_separator(ui, pal);
         row(
             ui,
             pal,

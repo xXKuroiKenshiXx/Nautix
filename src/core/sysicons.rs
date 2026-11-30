@@ -8,8 +8,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
-const MAX_CACHED: usize = 600;
-
 /// Extensions whose icon is stored inside each file (must be looked up per file).
 fn per_file(ext: &str) -> bool {
     matches!(ext, "exe" | "lnk" | "ico" | "url" | "cpl" | "scr" | "msc" | "appref-ms")
@@ -31,6 +29,7 @@ pub struct SysIcons {
     cache: HashMap<String, Option<TextureHandle>>,
     pending: HashSet<String>,
     order: VecDeque<String>,
+    max: usize,
 }
 
 impl SysIcons {
@@ -48,7 +47,14 @@ impl SysIcons {
                 ctx.request_repaint();
             }
         });
-        SysIcons { tx: spawned.is_ok().then_some(req_tx), rx, cache: HashMap::new(), pending: HashSet::new(), order: VecDeque::new() }
+        SysIcons {
+            tx: spawned.is_ok().then_some(req_tx),
+            rx,
+            cache: HashMap::new(),
+            pending: HashSet::new(),
+            order: VecDeque::new(),
+            max: 600,
+        }
     }
 
     /// Icon for a file/folder at `path`. `special` forces a per-path lookup (Desktop, drives…).
@@ -77,13 +83,18 @@ impl SysIcons {
         None
     }
 
+    /// Maximum number of cached textures (Settings → Performance → Memory use).
+    pub fn set_capacity(&mut self, max: usize) {
+        self.max = max.max(16);
+    }
+
     fn collect(&mut self, ctx: &egui::Context) {
         while let Ok((key, img)) = self.rx.try_recv() {
             self.pending.remove(&key);
             let tex = img.map(|i| ctx.load_texture(key.clone(), i, TextureOptions::LINEAR));
             self.cache.insert(key.clone(), tex);
             self.order.push_back(key);
-            while self.order.len() > MAX_CACHED {
+            while self.order.len() > self.max {
                 if let Some(old) = self.order.pop_front() {
                     self.cache.remove(&old);
                 }

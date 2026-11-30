@@ -106,6 +106,9 @@ fn es(s: &str) -> Option<&'static str> {
         "Open in Terminal" => "Abrir en terminal",
         "Show Hidden Files" => "Mostrar archivos ocultos",
         "Show Path Bar" => "Mostrar barra de ruta",
+        "Show Path Bar (bottom)" => "Mostrar barra de ruta inferior",
+        "Show Address Bar (top)" => "Mostrar barra de direcciones superior",
+        "Clickable path at the top; off shows just the folder name" => "Ruta clicable arriba; apagada muestra solo el nombre de la carpeta",
         "Show Status Bar" => "Mostrar barra de estado",
         "Settings…" => "Configuración…",
         "About Nautix" => "Acerca de Nautix",
@@ -305,6 +308,15 @@ fn es(s: &str) -> Option<&'static str> {
         "Maximized" => "Maximizada",
         "Width × height" => "Ancho × alto",
         "Use current size" => "Usar tamaño actual",
+        "Zoom" => "Zoom",
+        "Animate Ctrl + mouse wheel" => "Animar Ctrl + rueda del mouse",
+        "Off: jumps between sizes instantly, like Explorer" => "Apagado: salta entre tamaños al instante, como el Explorador",
+        "Memory use" => "Uso de memoria",
+        "More keeps more previews, icons and folders ready: Back/Forward and scrolling feel instant" => {
+            "Más memoria deja listas más vistas previas, íconos y carpetas: Atrás/Adelante y el desplazamiento se sienten instantáneos"
+        }
+        "Low" => "Bajo",
+        "High" => "Alto",
         // Accent colours
         "Blue" => "Azul",
         "Purple" => "Morado",

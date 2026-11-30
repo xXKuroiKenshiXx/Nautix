@@ -360,7 +360,12 @@ pub fn toolbar(ui: &mut egui::Ui, b: &mut Browser, s: &mut Shared, actions: &mut
         }
     }
 
-    address_bar(ui, b, s, actions, title_r);
+    if s.settings.show_addressbar {
+        address_bar(ui, b, s, actions, title_r);
+    } else if title_r.width() > 40.0 {
+        let name = elide(ui, &b.loc.title(), title_r.width(), &bold(15.0));
+        ui.painter().text(title_r.left_center(), Align2::LEFT_CENTER, name, bold(15.0), pal.text);
+    }
 
     // View switcher (Icons / List / Thumbnails)
     if in_dir {
@@ -584,7 +589,8 @@ fn more_menu(ui: &mut egui::Ui, b: &mut Browser, s: &mut Shared, actions: &mut V
         }
         ui.separator();
         ui.checkbox(&mut s.settings.show_hidden, tr("Show Hidden Files"));
-        ui.checkbox(&mut s.settings.show_pathbar, tr("Show Path Bar"));
+        ui.checkbox(&mut s.settings.show_addressbar, tr("Show Address Bar (top)"));
+        ui.checkbox(&mut s.settings.show_pathbar, tr("Show Path Bar (bottom)"));
         ui.checkbox(&mut s.settings.show_statusbar, tr("Show Status Bar"));
         ui.separator();
         if ui.button(tr("Settings…")).clicked() {

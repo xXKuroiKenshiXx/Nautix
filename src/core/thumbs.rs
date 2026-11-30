@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Condvar, Mutex};
 
-const MAX_CACHED: usize = 300;
 const MAX_FILE_BYTES: u64 = 60 * 1024 * 1024;
 const MAX_DIMENSION: u32 = 16_384;
 const MAX_DECODE_ALLOC: u64 = 256 * 1024 * 1024;
@@ -30,6 +29,7 @@ pub struct Thumbs {
     cache: HashMap<PathBuf, Option<TextureHandle>>,
     pending: HashSet<PathBuf>,
     order: VecDeque<PathBuf>,
+    max: usize,
 }
 
 impl Thumbs {
@@ -54,7 +54,7 @@ impl Thumbs {
                 ctx.request_repaint();
             });
         }
-        Thumbs { queue, rx, cache: HashMap::new(), pending: HashSet::new(), order: VecDeque::new() }
+        Thumbs { queue, rx, cache: HashMap::new(), pending: HashSet::new(), order: VecDeque::new(), max: 300 }
     }
 
     /// Drop queued (not yet started) requests, e.g. after changing folder.
@@ -79,13 +79,18 @@ impl Thumbs {
         None
     }
 
+    /// Maximum number of cached textures (Settings → Performance → Memory use).
+    pub fn set_capacity(&mut self, max: usize) {
+        self.max = max.max(16);
+    }
+
     fn collect(&mut self, ctx: &egui::Context) {
         while let Ok((p, img)) = self.rx.try_recv() {
             self.pending.remove(&p);
             let tex = img.map(|i| ctx.load_texture(p.to_string_lossy(), i, TextureOptions::LINEAR));
             self.cache.insert(p.clone(), tex);
             self.order.push_back(p);
-            while self.order.len() > MAX_CACHED {
+            while self.order.len() > self.max {
                 if let Some(old) = self.order.pop_front() {
                     self.cache.remove(&old);
                 }

@@ -19,10 +19,11 @@ pub fn content(ui: &mut egui::Ui, b: &mut Browser, s: &mut Shared, actions: &mut
     let full = ui.max_rect();
     ui.painter().rect_filled(full, CornerRadius::ZERO, pal.bg);
     // Background is registered first so items (registered later) win the hit-test.
-    let bg = ui.interact(full, ui.id().with("content_bg"), Sense::click());
+    let bg = ui.interact(full, ui.id().with("content_bg"), Sense::click_and_drag());
     if bg.clicked() && !b.select_mode {
         b.selected.clear();
     }
+    b.hit_rects.clear();
     if b.loc == Location::Computer {
         computer(ui, b, s, actions, full);
         return;
@@ -39,6 +40,45 @@ pub fn content(ui: &mut egui::Ui, b: &mut Browser, s: &mut Shared, actions: &mut
         View::Gallery => grid(&mut ui, b, s, actions, true),
         View::List => list(&mut ui, b, s, actions),
     }
+    rubber_band(&ui, &bg, b, &s.pal, full);
+}
+
+/// Press on empty space and drag: selects everything the rectangle touches
+/// (Ctrl keeps the previous selection; in selection mode it checks items).
+fn rubber_band(ui: &egui::Ui, bg: &egui::Response, b: &mut Browser, pal: &Palette, clip: Rect) {
+    if bg.drag_started_by(egui::PointerButton::Primary) {
+        if let Some(origin) = bg.interact_pointer_pos() {
+            b.band = Some((origin, b.selected.clone(), b.marked.clone()));
+        }
+    }
+    let Some((origin, before, marked_before)) = b.band.clone() else { return };
+    if !bg.dragged() {
+        b.band = None;
+        return;
+    }
+    let Some(pos) = ui.ctx().pointer_latest_pos() else { return };
+    let band = Rect::from_two_pos(origin, pos).intersect(clip);
+    let keep = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
+    let hits: Vec<usize> = b.hit_rects.iter().filter(|(_, r)| r.intersects(band)).map(|(vi, _)| *vi).collect();
+    if b.select_mode {
+        let mut marked = marked_before;
+        for vi in &hits {
+            if let Some(e) = b.entry(*vi) {
+                if !marked.contains(&e.path) {
+                    marked.push(e.path.clone());
+                }
+            }
+        }
+        b.marked = marked;
+    } else {
+        let mut sel = if keep { before } else { Default::default() };
+        sel.extend(hits.iter().copied());
+        b.selected = sel;
+        b.anchor = hits.last().copied().or(b.anchor);
+    }
+    let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.id().with("band")));
+    p.rect_filled(band, CornerRadius::same(2), pal.accent.gamma_multiply(0.18));
+    p.rect_stroke(band, CornerRadius::same(2), Stroke::new(1.0_f32, pal.accent), StrokeKind::Inside);
 }
 
 fn background_menu(bg: &egui::Response, b: &Browser, s: &mut Shared, actions: &mut Vec<Action>) {
@@ -274,6 +314,13 @@ fn grid(ui: &mut egui::Ui, b: &mut Browser, s: &mut Shared, actions: &mut Vec<Ac
                 let icon_rect =
                     Rect::from_center_size(Pos2::new(r.center().x, r.top() + 8.0 + icon / 2.0), Vec2::splat(icon * (1.0 + 0.07 * grow)));
                 s.item_rects.insert(e.path.clone(), (icon_rect, e.clone()));
+                b.hit_rects.push((
+                    vi,
+                    icon_rect.union(Rect::from_min_max(
+                        Pos2::new(r.left(), icon_rect.bottom()),
+                        Pos2::new(r.right(), icon_rect.bottom() + 30.0),
+                    )),
+                ));
                 if e.is_dir {
                     crate::ui::chrome::file_drop_target(ui, r, &e.path, s.drag.as_deref(), &mut s.drop_target, &pal);
                 }
@@ -450,6 +497,7 @@ fn list(ui: &mut egui::Ui, b: &mut Browser, s: &mut Shared, actions: &mut Vec<Ac
             let (fg, dim) = if sel { (Color32::WHITE, Color32::from_white_alpha(215)) } else { (pal.text, pal.text_dim) };
             let icon = Rect::from_center_size(Pos2::new(r.left() + 16.0, r.center().y), Vec2::splat((row_h - 6.0).min(22.0)));
             s.item_rects.insert(e.path.clone(), (icon, e.clone()));
+            b.hit_rects.push((vi, r));
             match thumb(&ctx, &e, s) {
                 Some((id, size)) => {
                     p.image(id, Rect::from_center_size(icon.center(), contain(size, icon.size())), FULL_UV, Color32::WHITE);

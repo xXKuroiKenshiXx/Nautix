@@ -10,10 +10,15 @@ and versions follow [Semantic Versioning](https://semver.org).
 - Cut, copy and paste work with Explorer in both directions (system file clipboard).
 - Drag animation: dragged items fly to the pointer and stack with a count badge.
 - "Show hidden files" in Settings → Views.
+- Rubber-band selection: press on empty space and drag to select several items.
+- The top address bar can be hidden; Memory use setting (Low / Normal / High).
 - Window size when opening: remember the last size, a fixed size, or maximized (Settings → Appearance).
 
 ### Changed
 - File operations run in the background; moved or deleted items disappear instantly.
+- Ctrl + mouse wheel jumps between sizes instantly, like Explorer (smooth zoom is optional in Appearance).
+- Back / Forward show the folder instantly from memory, then refresh it.
+- Minimized windows no longer draw anything, so many open windows stay light.
 
 ### Fixed
 - Ctrl+V did nothing after Ctrl+X / Ctrl+C when the clipboard held no text.

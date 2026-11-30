@@ -59,6 +59,39 @@ pub enum WindowSize {
     Maximized,
 }
 
+/// How much memory Nautix may use to keep things ready (previews, icons, folders).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum MemoryUse {
+    Low,
+    Normal,
+    High,
+}
+
+impl MemoryUse {
+    pub fn thumbnails(self) -> usize {
+        match self {
+            MemoryUse::Low => 120,
+            MemoryUse::Normal => 300,
+            MemoryUse::High => 1200,
+        }
+    }
+    pub fn icons(self) -> usize {
+        match self {
+            MemoryUse::Low => 200,
+            MemoryUse::Normal => 600,
+            MemoryUse::High => 2000,
+        }
+    }
+    /// Folder listings kept for instant Back / Forward.
+    pub fn folders(self) -> usize {
+        match self {
+            MemoryUse::Low => 0,
+            MemoryUse::Normal => 16,
+            MemoryUse::High => 64,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum StartIn {
     Home,
@@ -102,6 +135,11 @@ pub struct Settings {
     pub window_w: f32,
     pub window_h: f32,
     pub show_pathbar: bool,
+    /// Breadcrumb address bar in the toolbar (otherwise just the folder name).
+    pub show_addressbar: bool,
+    /// Ctrl + mouse wheel resizes smoothly (animated) instead of in instant steps.
+    pub smooth_zoom: bool,
+    pub memory: MemoryUse,
     pub show_statusbar: bool,
     // Views
     pub view: View,
@@ -146,6 +184,9 @@ impl Default for Settings {
             window_w: 1100.0,
             window_h: 700.0,
             show_pathbar: true,
+            show_addressbar: true,
+            smooth_zoom: false,
+            memory: MemoryUse::Normal,
             show_statusbar: true,
             view: View::Icons,
             icon_size: 64.0,
@@ -244,6 +285,15 @@ impl Settings {
                 "window_w" => s.window_w = clamp(f, d.window_w, WINDOW_W),
                 "window_h" => s.window_h = clamp(f, d.window_h, WINDOW_H),
                 "show_pathbar" => s.show_pathbar = b,
+                "show_addressbar" => s.show_addressbar = b,
+                "smooth_zoom" => s.smooth_zoom = b,
+                "memory" => {
+                    s.memory = match v {
+                        "low" => MemoryUse::Low,
+                        "high" => MemoryUse::High,
+                        _ => MemoryUse::Normal,
+                    }
+                }
                 "show_statusbar" => s.show_statusbar = b,
                 "view" => {
                     s.view = match v {
@@ -343,6 +393,17 @@ impl Settings {
             ("window_w", self.window_w.round().to_string()),
             ("window_h", self.window_h.round().to_string()),
             ("show_pathbar", self.show_pathbar.to_string()),
+            ("show_addressbar", self.show_addressbar.to_string()),
+            ("smooth_zoom", self.smooth_zoom.to_string()),
+            (
+                "memory",
+                match self.memory {
+                    MemoryUse::Low => "low",
+                    MemoryUse::Normal => "normal",
+                    MemoryUse::High => "high",
+                }
+                .to_string(),
+            ),
             ("show_statusbar", self.show_statusbar.to_string()),
             (
                 "view",

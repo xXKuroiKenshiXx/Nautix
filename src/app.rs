@@ -214,6 +214,9 @@ impl NautixApp {
             self.shared.rebuild_places();
             self.for_each_browser(|b, s| b.reload(s));
         }
+        let mem = self.shared.settings.memory;
+        self.shared.thumbs.set_capacity(mem.thumbnails());
+        self.shared.sysicons.set_capacity(mem.icons());
         let key = self.shared.settings.listing_key();
         if key != self.listing_key {
             self.listing_key = key;
