@@ -3,7 +3,7 @@
 
 use crate::app::Shared;
 use crate::core::i18n::{tr, Lang};
-use crate::core::settings::ButtonStyle;
+use crate::core::settings::{ButtonStyle, WindowSize, WINDOW_H, WINDOW_W};
 use crate::core::settings::{
     IconTheme, RendererKind, Settings, SortKey, StartIn, ThemeMode, View, ACCENTS, ICON_RANGE, ROW_RANGE, THUMB_RANGE,
 };
@@ -253,6 +253,30 @@ fn appearance(ui: &mut egui::Ui, pal: &Palette, st: &mut Settings, scale_edit: &
         });
         row_separator(ui, pal);
         row(ui, pal, tr("Sidebar width"), None, |ui| slider(ui, &mut st.sidebar_width, 150.0..=320.0, " px"));
+        row_separator(ui, pal);
+        row(ui, pal, tr("Window size when opening"), None, |ui| {
+            segmented(
+                ui,
+                pal,
+                &mut st.window_size,
+                &[(WindowSize::Remember, tr("Remember last")), (WindowSize::Fixed, tr("Fixed")), (WindowSize::Maximized, tr("Maximized"))],
+            );
+        });
+        if st.window_size == WindowSize::Fixed {
+            row_separator(ui, pal);
+            row(ui, pal, tr("Width × height"), None, |ui| {
+                let now = ui.ctx().input(|i| i.viewport().inner_rect).map(|r| r.size() * ui.ctx().zoom_factor());
+                if let Some(now) = now {
+                    if ui.button(tr("Use current size")).clicked() {
+                        st.window_w = now.x.round();
+                        st.window_h = now.y.round();
+                    }
+                }
+                ui.add(egui::DragValue::new(&mut st.window_h).range(WINDOW_H).suffix(" px").speed(4.0));
+                ui.label("×");
+                ui.add(egui::DragValue::new(&mut st.window_w).range(WINDOW_W).suffix(" px").speed(4.0));
+            });
+        }
     });
     group(ui, pal, Some(tr("Bars")), |ui| {
         row(ui, pal, tr("Show Path Bar"), None, |ui| {

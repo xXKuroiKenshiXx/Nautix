@@ -30,7 +30,7 @@ fn main() -> eframe::Result {
 
     let vulkan = settings.renderer == RendererKind::Vulkan;
     let options = eframe::NativeOptions {
-        viewport: app::window_builder(),
+        viewport: app::window_builder(&settings),
         renderer: if vulkan { eframe::Renderer::Wgpu } else { eframe::Renderer::Glow },
         vsync: settings.vsync,
         multisampling: 0,

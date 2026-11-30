@@ -49,6 +49,16 @@ pub enum ButtonStyle {
     Gnome,
 }
 
+/// Size of new windows.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum WindowSize {
+    /// The size the window had when it was last closed.
+    Remember,
+    /// Always `window_w` x `window_h`.
+    Fixed,
+    Maximized,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum StartIn {
     Home,
@@ -87,6 +97,10 @@ pub struct Settings {
     pub corner_radius: f32,
     pub ui_scale: f32,
     pub sidebar_width: f32,
+    pub window_size: WindowSize,
+    /// Window size in logical pixels (remembered or fixed).
+    pub window_w: f32,
+    pub window_h: f32,
     pub show_pathbar: bool,
     pub show_statusbar: bool,
     // Views
@@ -128,6 +142,9 @@ impl Default for Settings {
             corner_radius: 12.0,
             ui_scale: 1.0,
             sidebar_width: 200.0,
+            window_size: WindowSize::Remember,
+            window_w: 1100.0,
+            window_h: 700.0,
             show_pathbar: true,
             show_statusbar: true,
             view: View::Icons,
@@ -148,6 +165,8 @@ impl Default for Settings {
     }
 }
 
+pub const WINDOW_W: std::ops::RangeInclusive<f32> = 640.0..=7680.0;
+pub const WINDOW_H: std::ops::RangeInclusive<f32> = 400.0..=4320.0;
 pub const ICON_RANGE: std::ops::RangeInclusive<f32> = 32.0..=160.0;
 pub const THUMB_RANGE: std::ops::RangeInclusive<f32> = 96.0..=360.0;
 pub const ROW_RANGE: std::ops::RangeInclusive<f32> = 20.0..=44.0;
@@ -215,6 +234,15 @@ impl Settings {
                 "corner_radius" => s.corner_radius = clamp(f, d.corner_radius, 0.0..=24.0),
                 "ui_scale" => s.ui_scale = clamp(f, d.ui_scale, 0.75..=2.0),
                 "sidebar_width" => s.sidebar_width = clamp(f, d.sidebar_width, 150.0..=320.0),
+                "window_size" => {
+                    s.window_size = match v {
+                        "fixed" => WindowSize::Fixed,
+                        "maximized" => WindowSize::Maximized,
+                        _ => WindowSize::Remember,
+                    }
+                }
+                "window_w" => s.window_w = clamp(f, d.window_w, WINDOW_W),
+                "window_h" => s.window_h = clamp(f, d.window_h, WINDOW_H),
                 "show_pathbar" => s.show_pathbar = b,
                 "show_statusbar" => s.show_statusbar = b,
                 "view" => {
@@ -303,6 +331,17 @@ impl Settings {
             ("corner_radius", self.corner_radius.to_string()),
             ("ui_scale", self.ui_scale.to_string()),
             ("sidebar_width", self.sidebar_width.to_string()),
+            (
+                "window_size",
+                match self.window_size {
+                    WindowSize::Remember => "remember",
+                    WindowSize::Fixed => "fixed",
+                    WindowSize::Maximized => "maximized",
+                }
+                .to_string(),
+            ),
+            ("window_w", self.window_w.round().to_string()),
+            ("window_h", self.window_h.round().to_string()),
             ("show_pathbar", self.show_pathbar.to_string()),
             ("show_statusbar", self.show_statusbar.to_string()),
             (

@@ -7,7 +7,7 @@
 
 use crate::core::browser::{Browser, Clipboard, Location};
 use crate::core::i18n::{self, tr};
-use crate::core::settings::{RendererKind, Settings, SortKey, StartIn, ThemeMode, ACCENTS};
+use crate::core::settings::{RendererKind, Settings, SortKey, StartIn, ThemeMode, WindowSize, ACCENTS};
 use crate::core::sysicons::SysIcons;
 use crate::core::thumbs::Thumbs;
 use crate::core::volumes::{self, Volume};
@@ -254,6 +254,26 @@ impl NautixApp {
         }
     }
 
+    /// "Remember last size": keep the main window's size (not while maximized or
+    /// in the middle of a resize drag, so the settings file isn't rewritten every frame).
+    fn remember_size(&mut self, ctx: &egui::Context) {
+        if self.shared.settings.window_size != WindowSize::Remember {
+            return;
+        }
+        let (rect, maximized, busy) =
+            ctx.input(|i| (i.viewport().inner_rect, i.viewport().maximized.unwrap_or(false), i.pointer.any_down()));
+        let Some(rect) = rect else { return };
+        if maximized || busy {
+            return;
+        }
+        let size = rect.size() * ctx.zoom_factor();
+        let st = &mut self.shared.settings;
+        if (size.x - st.window_w).abs() >= 1.0 || (size.y - st.window_h).abs() >= 1.0 {
+            st.window_w = size.x.round();
+            st.window_h = size.y.round();
+        }
+    }
+
     fn open_requested_windows(&mut self) {
         if let Some(rx) = &self.ipc {
             while let Ok(dir) = rx.try_recv() {
@@ -270,11 +290,12 @@ impl NautixApp {
 }
 
 /// Viewport settings shared by every Nautix window: borderless, transparent corners.
-pub fn window_builder() -> ViewportBuilder {
+pub fn window_builder(s: &Settings) -> ViewportBuilder {
     ViewportBuilder::default()
         .with_title("Nautix")
         .with_app_id("nautix")
-        .with_inner_size([1100.0, 700.0])
+        .with_inner_size([s.window_w, s.window_h])
+        .with_maximized(s.window_size == WindowSize::Maximized)
         .with_min_inner_size([640.0, 400.0])
         .with_decorations(false)
         .with_transparent(true)
@@ -295,7 +316,7 @@ impl eframe::App for NautixApp {
 
         let shared = &mut self.shared;
         for w in &mut self.extra {
-            let builder = window_builder();
+            let builder = window_builder(&shared.settings);
             ctx.show_viewport_immediate(w.id, builder, |ctx, _class| {
                 crate::ui::draw_window(ctx, &mut w.browser, shared, false);
                 if ctx.input(|i| i.viewport().close_requested()) {
@@ -305,6 +326,7 @@ impl eframe::App for NautixApp {
         }
         self.extra.retain(|w| w.open);
         self.finish_jobs();
+        self.remember_size(ctx);
 
         // New windows appear one frame after they are requested: re-apply the
         // native frame settings for a few frames whenever the window count changes.

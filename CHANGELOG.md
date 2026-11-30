@@ -10,6 +10,7 @@ and versions follow [Semantic Versioning](https://semver.org).
 - Cut, copy and paste work with Explorer in both directions (system file clipboard).
 - Drag animation: dragged items fly to the pointer and stack with a count badge.
 - "Show hidden files" in Settings → Views.
+- Window size when opening: remember the last size, a fixed size, or maximized (Settings → Appearance).
 
 ### Changed
 - File operations run in the background; moved or deleted items disappear instantly.

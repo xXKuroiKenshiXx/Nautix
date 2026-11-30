@@ -299,6 +299,12 @@ fn es(s: &str) -> Option<&'static str> {
         "Redo: {n} item(s)" => "Rehecho: {n} elemento(s)",
         "Working…" => "Trabajando…",
         "Also with Ctrl+H" => "También con Ctrl+H",
+        "Window size when opening" => "Tamaño de la ventana al abrir",
+        "Remember last" => "Recordar el último",
+        "Fixed" => "Fijo",
+        "Maximized" => "Maximizada",
+        "Width × height" => "Ancho × alto",
+        "Use current size" => "Usar tamaño actual",
         // Accent colours
         "Blue" => "Azul",
         "Purple" => "Morado",
