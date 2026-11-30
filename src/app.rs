@@ -1,0 +1,263 @@
+//! Application root: shared state and the window manager.
+//!
+//! One process hosts every Nautix window. The main window is the root
+//! viewport; extra windows (Ctrl+N, or a second launch handed over through
+//! `core::ipc`) are egui viewports that share fonts, textures, thumbnails,
+//! settings and the GPU context — so a new window costs a few MB, not a new app.
+
+use crate::core::browser::{Browser, Clipboard, Location};
+use crate::core::i18n::{self, tr};
+use crate::core::settings::{RendererKind, Settings, SortKey, StartIn, ThemeMode, ACCENTS};
+use crate::core::sysicons::SysIcons;
+use crate::core::thumbs::Thumbs;
+use crate::core::volumes::{self, Volume};
+use crate::ui::icons::{self, Glyph};
+use crate::ui::prefs::PrefsTab;
+use crate::ui::theme::{self, Palette};
+use eframe::egui::{self, ViewportBuilder, ViewportId};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
+
+pub struct Place {
+    /// Stable id used to remember the sidebar order.
+    pub key: &'static str,
+    pub label: String,
+    pub loc: Location,
+    pub glyph: Glyph,
+}
+
+/// State shared by every window.
+pub struct Shared {
+    pub settings: Settings,
+    pub clipboard: Clipboard,
+    pub thumbs: Thumbs,
+    pub history: crate::core::history::History,
+    pub sysicons: SysIcons,
+    /// Whether Nautix is registered as the default file manager (read at startup / after toggling).
+    pub default_fm: bool,
+    pub integration_error: Option<String>,
+    pub started_renderer: RendererKind,
+    pub prefs_open: bool,
+    pub prefs_tab: PrefsTab,
+    pub logo: Option<egui::TextureHandle>,
+    pub favorites: Vec<Place>,
+    pub drives: Vec<Volume>,
+    /// Special folders get an embossed symbol on their folder icon.
+    pub emblems: HashMap<PathBuf, Glyph>,
+    /// Requests to open new windows (from Ctrl+N or IPC).
+    pub new_windows: Vec<Location>,
+    /// Sidebar favorite currently being dragged.
+    pub dragging_favorite: Option<usize>,
+    /// Files being dragged inside Nautix.
+    pub drag: Option<Vec<PathBuf>>,
+    /// Folder under the pointer that would receive the drop (set while drawing).
+    pub drop_target: Option<PathBuf>,
+    /// Interface scale while its slider is being dragged (applied on release).
+    pub scale_edit: Option<f32>,
+    pub pal: Palette,
+}
+
+impl Shared {
+    fn rebuild_places(&mut self) {
+        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+        self.favorites = vec![Place { key: "home", label: tr("Home").into(), loc: Location::Dir(home), glyph: Glyph::Home }];
+        self.emblems.clear();
+        let user_dirs = [
+            (dirs::desktop_dir(), "desktop", "Desktop", Glyph::Desktop),
+            (dirs::document_dir(), "documents", "Documents", Glyph::Document),
+            (dirs::download_dir(), "downloads", "Downloads", Glyph::Download),
+            (dirs::audio_dir(), "music", "Music", Glyph::Music),
+            (dirs::picture_dir(), "pictures", "Pictures", Glyph::Picture),
+            (dirs::video_dir(), "movies", "Movies", Glyph::Video),
+        ];
+        for (p, key, label, glyph) in user_dirs {
+            if let Some(p) = p.filter(|p| p.is_dir()) {
+                self.emblems.insert(p.clone(), glyph);
+                self.favorites.push(Place { key, label: tr(label).into(), loc: Location::Dir(p), glyph });
+            }
+        }
+        // Apply the user's drag-and-drop order (unknown entries keep their default place).
+        let order: Vec<&str> = self.settings.favorites_order.split(',').collect();
+        self.favorites[1..].sort_by_key(|p| order.iter().position(|k| *k == p.key).unwrap_or(usize::MAX));
+        self.drives = volumes::quick_list();
+    }
+
+    fn start_location(&self) -> Location {
+        let home = || dirs::home_dir().map_or(Location::Computer, Location::Dir);
+        match self.settings.start_in {
+            StartIn::Home => home(),
+            StartIn::Computer => Location::Computer,
+            StartIn::Last => Some(PathBuf::from(&self.settings.last_dir)).filter(|p| p.is_dir()).map_or_else(home, Location::Dir),
+        }
+    }
+}
+
+struct ExtraWindow {
+    id: ViewportId,
+    browser: Browser,
+    open: bool,
+}
+
+pub struct NautixApp {
+    shared: Shared,
+    main: Browser,
+    extra: Vec<ExtraWindow>,
+    next_window: u64,
+    ipc: Option<Receiver<Option<PathBuf>>>,
+    saved: Settings,
+    applied_style: Option<(bool, usize)>,
+    applied_zoom: f32,
+    applied_lang: Option<i18n::Lang>,
+    listing_key: (SortKey, bool, bool, bool),
+}
+
+impl NautixApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, settings: Settings, start: Option<PathBuf>) -> Self {
+        theme::install_fonts(&cc.egui_ctx);
+        // We own Ctrl+/-: it resizes icons instead of zooming the whole UI.
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        i18n::set(settings.language);
+        let ipc = if settings.single_instance {
+            let ctx = cc.egui_ctx.clone();
+            crate::core::ipc::serve(move || ctx.request_repaint())
+        } else {
+            None
+        };
+        let mut shared = Shared {
+            started_renderer: settings.renderer,
+            settings: settings.clone(),
+            clipboard: None,
+            thumbs: Thumbs::new(&cc.egui_ctx),
+            history: crate::core::history::History::load(),
+            sysicons: SysIcons::new(&cc.egui_ctx),
+            default_fm: crate::core::integration::is_default(),
+            integration_error: None,
+            prefs_open: false,
+            prefs_tab: PrefsTab::General,
+            logo: None,
+            favorites: Vec::new(),
+            drives: Vec::new(),
+            emblems: HashMap::new(),
+            new_windows: Vec::new(),
+            dragging_favorite: None,
+            drag: None,
+            drop_target: None,
+            scale_edit: None,
+            pal: Palette::new(false, ACCENTS[0].1),
+        };
+        shared.rebuild_places();
+        let loc = start.map(Location::Dir).unwrap_or_else(|| shared.start_location());
+        let main = Browser::new(loc, &shared.settings);
+        NautixApp {
+            listing_key: settings.listing_key(),
+            applied_lang: Some(settings.language),
+            saved: settings,
+            shared,
+            main,
+            extra: Vec::new(),
+            next_window: 1,
+            ipc,
+            applied_style: None,
+            applied_zoom: 0.0,
+        }
+    }
+
+    /// Applies settings that affect the whole app (theme, accent, zoom, language, sorting).
+    fn sync_settings(&mut self, ctx: &egui::Context) {
+        let st = &self.shared.settings;
+        let pref = match st.theme {
+            ThemeMode::System => egui::ThemePreference::System,
+            ThemeMode::Light => egui::ThemePreference::Light,
+            ThemeMode::Dark => egui::ThemePreference::Dark,
+        };
+        if ctx.options(|o| o.theme_preference) != pref {
+            ctx.options_mut(|o| o.theme_preference = pref);
+        }
+        let dark = ctx.theme() == egui::Theme::Dark;
+        self.shared.pal = Palette::new(dark, ACCENTS[st.accent].1);
+        if self.applied_style != Some((dark, st.accent)) {
+            self.applied_style = Some((dark, st.accent));
+            theme::apply_style(ctx, &self.shared.pal);
+        }
+        if self.applied_zoom != st.ui_scale {
+            self.applied_zoom = st.ui_scale;
+            ctx.set_zoom_factor(st.ui_scale);
+        }
+        if self.applied_lang != Some(st.language) {
+            self.applied_lang = Some(st.language);
+            i18n::set(st.language);
+            self.shared.rebuild_places();
+            self.for_each_browser(|b, s| b.reload(s));
+        }
+        let key = self.shared.settings.listing_key();
+        if key != self.listing_key {
+            self.listing_key = key;
+            self.for_each_browser(|b, s| b.refilter(s));
+        }
+    }
+
+    fn for_each_browser(&mut self, mut f: impl FnMut(&mut Browser, &Settings)) {
+        f(&mut self.main, &self.shared.settings);
+        for w in &mut self.extra {
+            f(&mut w.browser, &self.shared.settings);
+        }
+    }
+
+    fn open_requested_windows(&mut self) {
+        if let Some(rx) = &self.ipc {
+            while let Ok(dir) = rx.try_recv() {
+                let loc = dir.map(Location::Dir).unwrap_or_else(|| self.shared.start_location());
+                self.shared.new_windows.push(loc);
+            }
+        }
+        for loc in std::mem::take(&mut self.shared.new_windows) {
+            let id = ViewportId::from_hash_of(("nautix-window", self.next_window));
+            self.next_window += 1;
+            self.extra.push(ExtraWindow { id, browser: Browser::new(loc, &self.shared.settings), open: true });
+        }
+    }
+}
+
+/// Viewport settings shared by every Nautix window: borderless, transparent corners.
+pub fn window_builder() -> ViewportBuilder {
+    ViewportBuilder::default()
+        .with_title("Nautix")
+        .with_app_id("nautix")
+        .with_inner_size([1100.0, 700.0])
+        .with_min_inner_size([640.0, 400.0])
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_drag_and_drop(true)
+        .with_icon(icons::window_icon())
+}
+
+impl eframe::App for NautixApp {
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.sync_settings(ctx);
+        self.open_requested_windows();
+
+        crate::ui::draw_window(ctx, &mut self.main, &mut self.shared, true);
+
+        let shared = &mut self.shared;
+        for w in &mut self.extra {
+            let builder = window_builder();
+            ctx.show_viewport_immediate(w.id, builder, |ctx, _class| {
+                crate::ui::draw_window(ctx, &mut w.browser, shared, false);
+                if ctx.input(|i| i.viewport().close_requested()) {
+                    w.open = false;
+                }
+            });
+        }
+        self.extra.retain(|w| w.open);
+
+        if self.shared.settings != self.saved {
+            self.shared.settings.save();
+            self.saved = self.shared.settings.clone();
+        }
+    }
+}

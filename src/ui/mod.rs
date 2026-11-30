@@ -1,0 +1,321 @@
+//! UI layer: draws a window for one [`Browser`] and turns user input into [`Action`]s.
+//!
+//! - `chrome`  — window frame: sidebar, toolbar, path/status bars, traffic lights, resizing.
+//! - `views`   — content area: Icons, List, Thumbnails and "This PC".
+//! - `dialogs` — modal dialogs (new folder, rename, run confirmation, about) and toasts.
+//! - `prefs`   — the Settings window.
+//! - `widgets` — small reusable controls.
+//! - `icons` / `theme` — drawing primitives and colours.
+
+pub mod chrome;
+pub mod dialogs;
+pub mod icons;
+pub mod prefs;
+pub mod theme;
+pub mod views;
+pub mod widgets;
+
+use crate::app::Shared;
+use crate::core::browser::{Action, Browser, Location};
+use crate::core::settings::{View, ICON_RANGE, ROW_RANGE, THUMB_RANGE};
+use eframe::egui::{self, CornerRadius, Id, Key, Stroke, StrokeKind, ViewportCommand};
+use std::time::Duration;
+
+pub const TOOLBAR_H: f32 = 52.0;
+pub const PATHBAR_H: f32 = 26.0;
+pub const STATUS_H: f32 = 24.0;
+
+/// Draws one complete window. `root` is the main viewport (hosts the Settings window).
+pub fn draw_window(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, root: bool) {
+    let vid = ctx.viewport_id();
+    let pal = s.pal;
+    let anchor_before = b.anchor;
+    s.drop_target = None;
+    let title = format!("{} — Nautix", b.loc.title());
+    if title != b.title {
+        ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+        b.title = title;
+        // Location changed: drop thumbnail requests for the folder we left.
+        s.thumbs.cancel_queued();
+        if s.settings.use_quicklook && crate::core::quicklook::is_visible() {
+            crate::core::quicklook::close();
+        }
+        if let Some(dir) = b.loc.dir() {
+            s.history.push(&dir.display().to_string());
+        }
+    }
+    if b.poll_volumes() {
+        ctx.request_repaint_after(Duration::from_millis(60));
+    }
+    let radius = chrome::radius(ctx, &s.settings);
+    let mut actions = Vec::new();
+    handle_input(ctx, b, s, &mut actions);
+
+    egui::SidePanel::left(Id::new(("sidebar", vid)))
+        .resizable(false)
+        .exact_width(s.settings.sidebar_width)
+        .frame(egui::Frame::NONE)
+        .show_separator_line(false)
+        .show(ctx, |ui| chrome::sidebar(ui, b, s, &mut actions, radius));
+    egui::TopBottomPanel::top(Id::new(("toolbar", vid)))
+        .exact_height(TOOLBAR_H)
+        .frame(egui::Frame::NONE)
+        .show_separator_line(false)
+        .show(ctx, |ui| chrome::toolbar(ui, b, s, &mut actions, radius));
+    let bottom_h = if s.settings.show_pathbar { PATHBAR_H } else { 0.0 } + if s.settings.show_statusbar { STATUS_H } else { 0.0 };
+    if bottom_h > 0.0 {
+        egui::TopBottomPanel::bottom(Id::new(("bottom", vid)))
+            .exact_height(bottom_h)
+            .frame(egui::Frame::NONE)
+            .show_separator_line(false)
+            .show(ctx, |ui| chrome::bottom(ui, b, s, &mut actions, radius));
+    }
+    let content = egui::CentralPanel::default()
+        .frame(egui::Frame::NONE)
+        .show(ctx, |ui| {
+            views::content(ui, b, s, &mut actions);
+            ui.max_rect()
+        })
+        .inner;
+
+    ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::new("outline"))).rect_stroke(
+        ctx.screen_rect(),
+        CornerRadius::same(radius),
+        Stroke::new(1.0_f32, pal.border),
+        StrokeKind::Inside,
+    );
+
+    dialogs::toast(ctx, b, content);
+    if root {
+        prefs::window(ctx, s);
+    }
+    dialogs::show(ctx, b, s, &mut actions);
+    chrome::resize_edges(ctx);
+
+    handle_drops(ctx, b, s, content, &mut actions);
+    for a in actions {
+        b.apply(a, &s.settings, &mut s.clipboard, &mut s.new_windows);
+    }
+    // Like Explorer: while a QuickLook preview is open, it follows the selection.
+    if b.anchor != anchor_before && s.settings.use_quicklook {
+        if let Some(e) = b.anchor.and_then(|a| b.entry(a)) {
+            if crate::core::quicklook::is_visible() {
+                crate::core::quicklook::show(&e.path);
+            }
+        }
+    }
+    if let Location::Dir(p) = &b.loc {
+        s.settings.last_dir = p.display().to_string();
+    }
+}
+
+/// Keyboard shortcuts, Ctrl+wheel zoom and type-to-search.
+fn handle_input(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, actions: &mut Vec<Action>) {
+    if b.dialog.is_some() {
+        return;
+    }
+    // Ctrl + mouse wheel (or trackpad pinch) resizes icons / thumbnails / rows.
+    let zoom = ctx.input(|i| i.zoom_delta());
+    if zoom != 1.0 && !s.prefs_open {
+        let st = &mut s.settings;
+        match st.view {
+            View::Icons => st.icon_size = (st.icon_size * zoom).clamp(*ICON_RANGE.start(), *ICON_RANGE.end()),
+            View::Gallery => st.thumb_size = (st.thumb_size * zoom).clamp(*THUMB_RANGE.start(), *THUMB_RANGE.end()),
+            View::List => st.list_row = (st.list_row * zoom).clamp(*ROW_RANGE.start(), *ROW_RANGE.end()),
+        }
+    }
+    let typing = ctx.wants_keyboard_input();
+    let n = b.visible.len();
+    let is_dir = b.loc.dir().is_some();
+    // Never call other `ctx` methods inside `input_mut` (it holds the context lock).
+    let mut close = false;
+    ctx.input_mut(|i| {
+        use egui::Modifiers as M;
+        let st = &mut s.settings;
+        if i.consume_key(M::ALT, Key::ArrowLeft)
+            || i.consume_key(M::COMMAND, Key::OpenBracket)
+            || i.pointer.button_pressed(egui::PointerButton::Extra1)
+        {
+            actions.push(Action::Back);
+        }
+        if i.consume_key(M::ALT, Key::ArrowRight)
+            || i.consume_key(M::COMMAND, Key::CloseBracket)
+            || i.pointer.button_pressed(egui::PointerButton::Extra2)
+        {
+            actions.push(Action::Forward);
+        }
+        if i.consume_key(M::ALT, Key::ArrowUp) || i.consume_key(M::COMMAND, Key::ArrowUp) {
+            actions.push(Action::Up);
+        }
+        if i.consume_key(M::NONE, Key::F5) || i.consume_key(M::COMMAND, Key::R) {
+            actions.push(Action::Refresh);
+        }
+        if i.consume_key(M::COMMAND, Key::H) || i.consume_key(M::COMMAND | M::SHIFT, Key::Period) {
+            st.show_hidden = !st.show_hidden;
+        }
+        if i.consume_key(M::COMMAND, Key::L) || i.consume_key(M::ALT, Key::D) {
+            b.path_edit = Some(chrome::location_text(&b.loc));
+            b.path_select_all = true;
+        }
+        if i.consume_key(M::COMMAND, Key::F) {
+            b.search_focus = true;
+        }
+        if i.consume_key(M::COMMAND, Key::Comma) {
+            s.prefs_open = !s.prefs_open;
+        }
+        if i.consume_key(M::COMMAND, Key::N) {
+            actions.push(Action::NewWindow);
+        }
+        if i.consume_key(M::COMMAND, Key::W) {
+            close = true;
+        }
+        for (key, view) in [(Key::Num1, View::Icons), (Key::Num2, View::List), (Key::Num3, View::Gallery)] {
+            if i.consume_key(M::COMMAND, key) {
+                st.view = view;
+            }
+        }
+        let bigger = i.consume_key(M::COMMAND, Key::Plus) || i.consume_key(M::COMMAND, Key::Equals);
+        let smaller = i.consume_key(M::COMMAND, Key::Minus);
+        if bigger || smaller {
+            let f = if bigger { 1.2 } else { 1.0 / 1.2 };
+            st.icon_size = (st.icon_size * f).clamp(*ICON_RANGE.start(), *ICON_RANGE.end());
+            st.thumb_size = (st.thumb_size * f).clamp(*THUMB_RANGE.start(), *THUMB_RANGE.end());
+            st.list_row = (st.list_row * f).clamp(*ROW_RANGE.start(), *ROW_RANGE.end());
+        }
+        if is_dir && i.consume_key(M::COMMAND | M::SHIFT, Key::N) {
+            actions.push(Action::StartNewFolder);
+        }
+        if typing {
+            return;
+        }
+        if i.consume_key(M::NONE, Key::Backspace) {
+            actions.push(Action::Up);
+        }
+        if i.consume_key(M::COMMAND, Key::A) {
+            b.select_all();
+        }
+        if i.consume_key(M::NONE, Key::Delete) || i.consume_key(M::COMMAND, Key::Backspace) {
+            actions.push(Action::Trash);
+        }
+        if i.consume_key(M::NONE, Key::Space) {
+            if let Some(vi) = b.anchor.filter(|v| b.selected.contains(v)) {
+                actions.push(Action::Preview(vi));
+            }
+        }
+        if i.consume_key(M::ALT, Key::Enter) || i.consume_key(M::COMMAND, Key::I) {
+            actions.push(Action::Properties(b.anchor.filter(|v| b.selected.contains(v))));
+        }
+        if i.consume_key(M::NONE, Key::F2) {
+            actions.push(Action::StartRename);
+        }
+        if i.consume_key(M::NONE, Key::Enter) || i.consume_key(M::COMMAND, Key::O) || i.consume_key(M::COMMAND, Key::ArrowDown) {
+            if let Some(vi) = b.anchor.filter(|v| b.selected.contains(v)) {
+                actions.push(Action::Open(vi));
+            }
+        }
+        if i.consume_key(M::NONE, Key::Escape) {
+            if b.select_mode && !b.marked.is_empty() {
+                actions.push(Action::ClearMarks);
+            } else {
+                b.selected.clear();
+            }
+        }
+        let mods = i.modifiers;
+        for ev in &i.events {
+            match ev {
+                egui::Event::Copy => actions.push(Action::Copy(false)),
+                egui::Event::Cut => actions.push(Action::Copy(true)),
+                egui::Event::Paste(_) => actions.push(Action::Paste),
+                egui::Event::Text(t) if is_dir && !mods.command && !mods.ctrl && !t.trim().is_empty() => {
+                    b.search_focus = true;
+                    b.search.push_str(t);
+                }
+                _ => {}
+            }
+        }
+        if n > 0 {
+            let grid = st.view != View::List;
+            let cols = if grid { b.cols.max(1) as isize } else { 1 };
+            let cur = b.anchor.unwrap_or(0) as isize;
+            let mut delta = 0isize;
+            if grid && i.consume_key(M::NONE, Key::ArrowRight) {
+                delta = 1;
+            }
+            if grid && i.consume_key(M::NONE, Key::ArrowLeft) {
+                delta = -1;
+            }
+            if i.consume_key(M::NONE, Key::ArrowDown) {
+                delta = cols;
+            }
+            if i.consume_key(M::NONE, Key::ArrowUp) {
+                delta = -cols;
+            }
+            if i.consume_key(M::NONE, Key::Home) {
+                delta = -cur;
+            }
+            if i.consume_key(M::NONE, Key::End) {
+                delta = n as isize - 1 - cur;
+            }
+            if delta != 0 {
+                let next = if b.anchor.is_none() { 0 } else { (cur + delta).clamp(0, n as isize - 1) as usize };
+                b.select_only(next);
+            }
+        }
+    });
+    if close {
+        ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+    if !b.search.is_empty() && b.search_focus {
+        b.refilter(&s.settings);
+    }
+}
+
+/// Internal drag and drop (ghost under the pointer, drop on a folder) and files
+/// dropped from other apps (copied into the current folder).
+fn handle_drops(ctx: &egui::Context, b: &Browser, s: &mut Shared, content: egui::Rect, actions: &mut Vec<Action>) {
+    let pal = s.pal;
+    let fg = egui::LayerId::new(egui::Order::Tooltip, Id::new("drag_ghost"));
+    if let Some(paths) = &s.drag {
+        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+        let copy = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command);
+        if let Some(pos) = ctx.pointer_latest_pos() {
+            let mut text = crate::core::i18n::trf("{n} item(s)", &[("n", paths.len().to_string())]);
+            if let Some(t) = &s.drop_target {
+                let verb = if copy { crate::core::i18n::tr("Copy to") } else { crate::core::i18n::tr("Move to") };
+                text = format!("{verb} “{}” · {text}", crate::core::fsops::display_name(t));
+            }
+            let p = ctx.layer_painter(fg);
+            let g = p.layout_no_wrap(text, egui::FontId::proportional(12.5), egui::Color32::WHITE);
+            let r = egui::Rect::from_min_size(pos + egui::vec2(14.0, 12.0), g.size() + egui::vec2(20.0, 10.0));
+            p.rect_filled(r, CornerRadius::same(8), pal.accent);
+            p.galley(r.min + egui::vec2(10.0, 5.0), g, egui::Color32::WHITE);
+        }
+        ctx.request_repaint();
+        if ctx.input(|i| i.pointer.any_released()) {
+            if let (Some(dest), Some(paths)) = (s.drop_target.take(), s.drag.take()) {
+                actions.push(Action::MoveItems { paths, dest, copy });
+            }
+            s.drag = None;
+        }
+    }
+    // Files dragged in from Explorer / another file manager.
+    if b.loc.dir().is_some() {
+        let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        if hovering {
+            let p = ctx.layer_painter(fg);
+            p.rect_filled(content.shrink(6.0), CornerRadius::same(10), pal.accent.gamma_multiply(0.12));
+            p.rect_stroke(content.shrink(6.0), CornerRadius::same(10), Stroke::new(2.0_f32, pal.accent), StrokeKind::Inside);
+            p.text(
+                content.center(),
+                egui::Align2::CENTER_CENTER,
+                crate::core::i18n::tr("Drop to copy here"),
+                theme::bold(15.0),
+                pal.accent,
+            );
+        }
+        let dropped: Vec<std::path::PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        if !dropped.is_empty() {
+            actions.push(Action::ImportDropped(dropped));
+        }
+    }
+}

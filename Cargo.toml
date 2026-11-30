@@ -1,0 +1,31 @@
+[package]
+name = "nautix"
+version = "1.0.0"
+edition = "2021"
+description = "A fast, lightweight Finder-style file manager for Windows and Linux"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/xXKuroiKenshiXx/Nautix"
+readme = "README.md"
+keywords = ["file-manager", "finder", "explorer", "egui", "desktop"]
+categories = ["filesystem", "gui"]
+rust-version = "1.88"
+build = "build.rs"
+
+[dependencies]
+eframe = { version = "=0.31.1", default-features = false, features = ["glow", "wgpu", "default_fonts", "wayland", "x11"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
+dirs = "6"
+open = "5"
+trash = "5"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

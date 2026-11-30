@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Nautix
+GenericName=File Manager
+Comment=Fast, lightweight Finder-style file manager
+Exec=nautix %U
+Icon=nautix
+Terminal=false
+Categories=System;FileTools;FileManager;Utility;
+MimeType=inode/directory;
+StartupWMClass=nautix
