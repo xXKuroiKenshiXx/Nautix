@@ -111,11 +111,13 @@ pub struct Window {
     pub title: String,
     /// Frames left in which the window asks to be brought to the front.
     pub focus_frames: u8,
+    /// Last time tabs were switched/opened/closed (keeps the dots fully visible briefly).
+    pub tabs_used: Option<std::time::Instant>,
 }
 
 impl Window {
     pub fn new(loc: Location, s: &Settings) -> Self {
-        Window { tabs: vec![Browser::new(loc, s)], active: 0, title: String::new(), focus_frames: 0 }
+        Window { tabs: vec![Browser::new(loc, s)], active: 0, title: String::new(), focus_frames: 0, tabs_used: None }
     }
 
     pub fn browsers_mut(&mut self) -> impl Iterator<Item = &mut Browser> {

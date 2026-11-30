@@ -92,6 +92,24 @@ impl MemoryUse {
     }
 }
 
+/// Where the tab dots sit.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum DotsPos {
+    Content,
+    Sidebar,
+}
+
+/// What the tab dots do while not in use.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum DotsFade {
+    /// Fade to a faint state, never disappear.
+    Dim,
+    /// Fade out completely until hovered.
+    Hide,
+    /// Disappear immediately, no fade.
+    Instant,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum StartIn {
     Home,
@@ -137,6 +155,8 @@ pub struct Settings {
     pub show_pathbar: bool,
     /// Breadcrumb address bar in the toolbar (otherwise just the folder name).
     pub show_addressbar: bool,
+    pub dots_pos: DotsPos,
+    pub dots_fade: DotsFade,
     /// Ctrl + mouse wheel resizes smoothly (animated) instead of in instant steps.
     pub smooth_zoom: bool,
     pub memory: MemoryUse,
@@ -185,6 +205,8 @@ impl Default for Settings {
             window_h: 700.0,
             show_pathbar: true,
             show_addressbar: true,
+            dots_pos: DotsPos::Content,
+            dots_fade: DotsFade::Dim,
             smooth_zoom: false,
             memory: MemoryUse::Normal,
             show_statusbar: true,
@@ -286,6 +308,14 @@ impl Settings {
                 "window_h" => s.window_h = clamp(f, d.window_h, WINDOW_H),
                 "show_pathbar" => s.show_pathbar = b,
                 "show_addressbar" => s.show_addressbar = b,
+                "dots_pos" => s.dots_pos = if v == "sidebar" { DotsPos::Sidebar } else { DotsPos::Content },
+                "dots_fade" => {
+                    s.dots_fade = match v {
+                        "hide" => DotsFade::Hide,
+                        "instant" => DotsFade::Instant,
+                        _ => DotsFade::Dim,
+                    }
+                }
                 "smooth_zoom" => s.smooth_zoom = b,
                 "memory" => {
                     s.memory = match v {
@@ -394,6 +424,16 @@ impl Settings {
             ("window_h", self.window_h.round().to_string()),
             ("show_pathbar", self.show_pathbar.to_string()),
             ("show_addressbar", self.show_addressbar.to_string()),
+            ("dots_pos", if self.dots_pos == DotsPos::Sidebar { "sidebar" } else { "content" }.to_string()),
+            (
+                "dots_fade",
+                match self.dots_fade {
+                    DotsFade::Dim => "dim",
+                    DotsFade::Hide => "hide",
+                    DotsFade::Instant => "instant",
+                }
+                .to_string(),
+            ),
             ("smooth_zoom", self.smooth_zoom.to_string()),
             (
                 "memory",

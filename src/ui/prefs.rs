@@ -3,7 +3,7 @@
 
 use crate::app::Shared;
 use crate::core::i18n::{tr, Lang};
-use crate::core::settings::{ButtonStyle, MemoryUse, WindowSize, WINDOW_H, WINDOW_W};
+use crate::core::settings::{ButtonStyle, DotsFade, DotsPos, MemoryUse, WindowSize, WINDOW_H, WINDOW_W};
 use crate::core::settings::{
     IconTheme, RendererKind, Settings, SortKey, StartIn, ThemeMode, View, ACCENTS, ICON_RANGE, ROW_RANGE, THUMB_RANGE,
 };
@@ -237,6 +237,20 @@ fn appearance(ui: &mut egui::Ui, pal: &Palette, st: &mut Settings, scale_edit: &
     group(ui, pal, Some(tr("Zoom")), |ui| {
         row(ui, pal, tr("Animate Ctrl + mouse wheel"), Some(tr("Off: jumps between sizes instantly, like Explorer")), |ui| {
             toggle(ui, pal, &mut st.smooth_zoom);
+        });
+    });
+    group(ui, pal, Some(tr("Tabs")), |ui| {
+        row(ui, pal, tr("Tab dots position"), None, |ui| {
+            segmented(ui, pal, &mut st.dots_pos, &[(DotsPos::Content, tr("Above files")), (DotsPos::Sidebar, tr("Sidebar bottom"))]);
+        });
+        row_separator(ui, pal);
+        row(ui, pal, tr("When not in use"), Some(tr("They come back on hover or when you switch tabs")), |ui| {
+            segmented(
+                ui,
+                pal,
+                &mut st.dots_fade,
+                &[(DotsFade::Dim, tr("Dim")), (DotsFade::Hide, tr("Fade out")), (DotsFade::Instant, tr("Hide instantly"))],
+            );
         });
     });
     group(ui, pal, Some(tr("Window")), |ui| {

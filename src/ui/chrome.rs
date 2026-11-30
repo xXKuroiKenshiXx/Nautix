@@ -807,19 +807,43 @@ pub fn fix_native_frames() {}
 /// Tabs as GNOME-workspace-style dots in a small floating pill, centred above the
 /// bottom bars. The active tab is a wider accent dot; click to switch, hover shows
 /// the folder name, middle-click closes.
-pub fn tab_dots(ctx: &egui::Context, w: &crate::app::Window, pal: &Palette, sidebar: f32, bottom: f32, cmds: &mut Vec<crate::ui::TabCmd>) {
+pub fn tab_dots(ctx: &egui::Context, w: &crate::app::Window, pal: &Palette, st: &Settings, bottom: f32, cmds: &mut Vec<crate::ui::TabCmd>) {
+    use crate::core::settings::{DotsFade, DotsPos};
     use crate::ui::TabCmd;
     let screen = ctx.screen_rect();
     let n = w.tabs.len();
     let (dot, active_w, gap) = (8.0, 22.0, 8.0);
     let width = (n - 1) as f32 * (dot + gap) + active_w + 24.0;
-    let center = Pos2::new(screen.left() + sidebar + (screen.width() - sidebar) / 2.0, screen.bottom() - bottom - 22.0);
+    let sidebar = st.sidebar_width;
+    let center = match st.dots_pos {
+        DotsPos::Content => Pos2::new(screen.left() + sidebar + (screen.width() - sidebar) / 2.0, screen.bottom() - bottom - 22.0),
+        DotsPos::Sidebar => Pos2::new(screen.left() + sidebar / 2.0, screen.bottom() - 22.0),
+    };
     let pill = Rect::from_center_size(center, Vec2::new(width, 22.0));
+    // Fully visible while hovered or right after switching tabs; otherwise per setting.
+    let hovered = ctx.pointer_latest_pos().is_some_and(|p| pill.expand(10.0).contains(p));
+    let recent = w.tabs_used.is_some_and(|t| t.elapsed().as_secs_f32() < 1.5);
+    let idle = match st.dots_fade {
+        DotsFade::Dim => 0.35,
+        DotsFade::Hide | DotsFade::Instant => 0.0,
+    };
+    let target = if hovered || recent { 1.0 } else { idle };
+    let a = if st.dots_fade == DotsFade::Instant {
+        target
+    } else {
+        ctx.animate_value_with_time(egui::Id::new(("dots_alpha", ctx.viewport_id())), target, 0.3)
+    };
+    if recent {
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+    }
+    if a <= 0.01 {
+        return;
+    }
     egui::Area::new(egui::Id::new("tab_dots")).order(egui::Order::Foreground).fixed_pos(pill.min).show(ctx, |ui| {
         let p = ui.painter();
-        p.rect_filled(pill.translate(Vec2::new(0.0, 1.0)), CornerRadius::same(11), Color32::from_black_alpha(40));
-        p.rect_filled(pill, CornerRadius::same(11), pal.toolbar);
-        p.rect_stroke(pill, CornerRadius::same(11), Stroke::new(1.0_f32, pal.separator), egui::StrokeKind::Inside);
+        p.rect_filled(pill.translate(Vec2::new(0.0, 1.0)), CornerRadius::same(11), Color32::from_black_alpha(40).gamma_multiply(a));
+        p.rect_filled(pill, CornerRadius::same(11), pal.toolbar.gamma_multiply(a));
+        p.rect_stroke(pill, CornerRadius::same(11), Stroke::new(1.0_f32, pal.separator.gamma_multiply(a)), egui::StrokeKind::Inside);
         let mut x = pill.left() + 12.0;
         for (i, tab) in w.tabs.iter().enumerate() {
             let active = i == w.active;
@@ -833,7 +857,7 @@ pub fn tab_dots(ctx: &egui::Context, w: &crate::app::Window, pal: &Palette, side
             } else {
                 pal.text_faint
             };
-            p.rect_filled(r, CornerRadius::same(4), color);
+            p.rect_filled(r, CornerRadius::same(4), color.gamma_multiply(a));
             if hit.middle_clicked() {
                 cmds.push(TabCmd::Close(i));
             } else if hit.clicked() {

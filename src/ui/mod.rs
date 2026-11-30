@@ -53,7 +53,7 @@ pub fn draw_window(ctx: &egui::Context, w: &mut Window, s: &mut Shared, root: bo
     // GNOME-style dots (only with two or more tabs), floating above the bottom bars.
     if w.tabs.len() > 1 {
         let bottom = if s.settings.show_pathbar { PATHBAR_H } else { 0.0 } + if s.settings.show_statusbar { STATUS_H } else { 0.0 };
-        chrome::tab_dots(ctx, w, &s.pal, s.settings.sidebar_width, bottom, &mut tab_cmds);
+        chrome::tab_dots(ctx, w, &s.pal, &s.settings, bottom, &mut tab_cmds);
     }
     tab_cmds.extend(new_tabs.into_iter().map(TabCmd::New));
     apply_tab_cmds(ctx, w, s, tab_cmds);
@@ -82,6 +82,9 @@ fn tab_keys(ctx: &egui::Context, w: &Window) -> Vec<TabCmd> {
 }
 
 fn apply_tab_cmds(ctx: &egui::Context, w: &mut Window, s: &Shared, cmds: Vec<TabCmd>) {
+    if !cmds.is_empty() {
+        w.tabs_used = Some(std::time::Instant::now());
+    }
     for cmd in cmds {
         let n = w.tabs.len();
         match cmd {
