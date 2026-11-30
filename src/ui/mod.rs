@@ -15,7 +15,7 @@ pub mod theme;
 pub mod views;
 pub mod widgets;
 
-use crate::app::Shared;
+use crate::app::{Shared, Window};
 use crate::core::browser::{Action, Browser, Env, Location};
 use crate::core::settings::{View, ICON_RANGE, ROW_RANGE, THUMB_RANGE};
 use eframe::egui::{self, CornerRadius, Id, Key, Stroke, StrokeKind, ViewportCommand};
@@ -24,23 +24,104 @@ use std::time::Duration;
 pub const TOOLBAR_H: f32 = 52.0;
 pub const PATHBAR_H: f32 = 26.0;
 pub const STATUS_H: f32 = 24.0;
+pub const TABS_H: f32 = 32.0;
+
+/// Window-level tab commands.
+pub enum TabCmd {
+    New(Location),
+    Select(usize),
+    Close(usize),
+    Next(isize),
+}
 
 /// Draws one complete window. `root` is the main viewport (hosts the Settings window).
-pub fn draw_window(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, root: bool) {
+pub fn draw_window(ctx: &egui::Context, w: &mut Window, s: &mut Shared, root: bool) {
+    if w.focus_frames > 0 {
+        w.focus_frames -= 1;
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
+        ctx.request_repaint();
+    }
     // Minimized windows draw nothing: with many windows open, only the visible
     // ones cost CPU/GPU time (all windows share one process and repaint together).
     if ctx.input(|i| i.viewport().minimized.unwrap_or(false)) {
         return;
     }
     let vid = ctx.viewport_id();
+    let mut tab_cmds: Vec<TabCmd> = tab_keys(ctx, w);
+    // The tab strip only appears with two or more tabs, so one tab looks exactly as before.
+    if w.tabs.len() > 1 {
+        let pal = s.pal;
+        egui::TopBottomPanel::top(Id::new(("tabs", vid)))
+            .exact_height(TABS_H)
+            .frame(egui::Frame::NONE)
+            .show_separator_line(false)
+            .show(ctx, |ui| chrome::tab_strip(ui, w, &pal, &mut tab_cmds));
+    }
+    let mut new_tabs = Vec::new();
+    draw_tab(ctx, w, s, root, vid, &mut new_tabs);
+    tab_cmds.extend(new_tabs.into_iter().map(TabCmd::New));
+    apply_tab_cmds(ctx, w, s, tab_cmds);
+}
+
+/// Ctrl+T new tab, Ctrl+W close tab (or window), Ctrl+Tab / Ctrl+Shift+Tab switch.
+fn tab_keys(ctx: &egui::Context, w: &Window) -> Vec<TabCmd> {
+    let loc = w.tabs[w.active].loc.clone();
+    let active = w.active;
+    let mut out = Vec::new();
+    ctx.input_mut(|i| {
+        use egui::Modifiers as M;
+        if i.consume_key(M::COMMAND, Key::T) {
+            out.push(TabCmd::New(loc.clone()));
+        }
+        if i.consume_key(M::COMMAND, Key::W) {
+            out.push(TabCmd::Close(active));
+        }
+        if i.consume_key(M::COMMAND | M::SHIFT, Key::Tab) {
+            out.push(TabCmd::Next(-1));
+        } else if i.consume_key(M::COMMAND, Key::Tab) {
+            out.push(TabCmd::Next(1));
+        }
+    });
+    out
+}
+
+fn apply_tab_cmds(ctx: &egui::Context, w: &mut Window, s: &Shared, cmds: Vec<TabCmd>) {
+    for cmd in cmds {
+        let n = w.tabs.len();
+        match cmd {
+            TabCmd::New(loc) => {
+                w.tabs.insert(w.active + 1, Browser::new(loc, &s.settings));
+                w.active += 1;
+            }
+            TabCmd::Select(i) => w.active = i.min(n - 1),
+            TabCmd::Next(d) => w.active = (w.active as isize + d).rem_euclid(n as isize) as usize,
+            TabCmd::Close(i) => {
+                if n <= 1 {
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                } else if i < n {
+                    w.tabs.remove(i);
+                    if w.active > i || w.active >= w.tabs.len() {
+                        w.active = w.active.saturating_sub(1);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Draws the active tab: sidebar, toolbar, content, dialogs.
+fn draw_tab(ctx: &egui::Context, w: &mut Window, s: &mut Shared, root: bool, vid: egui::ViewportId, new_tabs: &mut Vec<Location>) {
     let pal = s.pal;
+    let b = &mut w.tabs[w.active];
     let anchor_before = b.anchor;
     b.tick(&s.settings);
     s.drop_target = None;
     s.item_rects.clear();
     let title = format!("{} — Nautix", b.loc.title());
-    if title != b.title {
+    if title != b.title || title != w.title {
         ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+        w.title = title.clone();
         b.title = title;
         // Location changed: drop thumbnail requests for the folder we left.
         s.thumbs.cancel_queued();
@@ -101,8 +182,14 @@ pub fn draw_window(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, root: b
 
     handle_drops(ctx, b, s, content, &mut actions);
     for a in actions {
-        let mut env =
-            Env { settings: &s.settings, clipboard: &mut s.clipboard, new_windows: &mut s.new_windows, jobs: &s.jobs, undo: &mut s.undo };
+        let mut env = Env {
+            settings: &s.settings,
+            clipboard: &mut s.clipboard,
+            new_windows: &mut s.new_windows,
+            new_tabs,
+            jobs: &s.jobs,
+            undo: &mut s.undo,
+        };
         b.apply(a, &mut env);
     }
     if let Some(text) = b.copy_text.take() {
@@ -176,7 +263,6 @@ fn handle_input(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, actions: &
     let n = b.visible.len();
     let is_dir = b.loc.dir().is_some();
     // Never call other `ctx` methods inside `input_mut` (it holds the context lock).
-    let mut close = false;
     ctx.input_mut(|i| {
         use egui::Modifiers as M;
         let st = &mut s.settings;
@@ -214,9 +300,6 @@ fn handle_input(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, actions: &
         }
         if i.consume_key(M::COMMAND, Key::N) {
             actions.push(Action::NewWindow);
-        }
-        if i.consume_key(M::COMMAND, Key::W) {
-            close = true;
         }
         for (key, view) in [(Key::Num1, View::Icons), (Key::Num2, View::List), (Key::Num3, View::Gallery)] {
             if i.consume_key(M::COMMAND, key) {
@@ -330,9 +413,6 @@ fn handle_input(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, actions: &
             }
         }
     });
-    if close {
-        ctx.send_viewport_cmd(ViewportCommand::Close);
-    }
     if !b.search.is_empty() && b.search_focus {
         b.refilter(&s.settings);
     }

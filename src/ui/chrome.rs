@@ -258,11 +258,18 @@ fn place_menu(resp: &egui::Response, dir: &std::path::Path, actions: &mut Vec<Ac
             actions.push(Action::Navigate(Location::Dir(dir.to_path_buf())));
             ui.close_menu();
         }
+        if ui.button(tr("Open in New Tab")).clicked() {
+            actions.push(Action::NewTab(Location::Dir(dir.to_path_buf())));
+            ui.close_menu();
+        }
         if ui.button(tr("Properties")).clicked() {
             actions.push(Action::PropertiesOf(dir.to_path_buf()));
             ui.close_menu();
         }
     });
+    if resp.middle_clicked() {
+        actions.push(Action::NewTab(Location::Dir(dir.to_path_buf())));
+    }
 }
 
 /// Favorites with drag-and-drop reordering (Home always stays first).
@@ -578,6 +585,9 @@ fn more_menu(ui: &mut egui::Ui, b: &mut Browser, s: &mut Shared, actions: &mut V
     let in_dir = b.loc.dir().is_some();
     egui::popup::popup_below_widget(ui, id, &more, egui::PopupCloseBehavior::CloseOnClick, |ui| {
         ui.set_min_width(230.0);
+        if ui.button(tr("New Tab")).clicked() {
+            actions.push(Action::NewTab(b.loc.clone()));
+        }
         if ui.button(tr("New Window")).clicked() {
             actions.push(Action::NewWindow);
         }
@@ -793,3 +803,63 @@ pub fn fix_native_frames() {
 
 #[cfg(not(windows))]
 pub fn fix_native_frames() {}
+
+/// Minimal tab strip (only shown with 2+ tabs): equal-width tabs, the active one
+/// takes the content colour; close button on hover; middle-click closes; "+" adds.
+pub fn tab_strip(ui: &mut egui::Ui, w: &crate::app::Window, pal: &Palette, cmds: &mut Vec<crate::ui::TabCmd>) {
+    use crate::ui::TabCmd;
+    let rect = ui.max_rect();
+    ui.painter().rect_filled(rect, CornerRadius::ZERO, pal.toolbar);
+    ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0_f32, pal.separator));
+    let plus_w = 30.0;
+    let n = w.tabs.len();
+    let tab_w = ((rect.width() - plus_w - 16.0) / n as f32).min(240.0);
+    let font = FontId::proportional(12.5);
+    for (i, tab) in w.tabs.iter().enumerate() {
+        let r = Rect::from_min_size(
+            Pos2::new(rect.left() + 8.0 + i as f32 * tab_w, rect.top() + 4.0),
+            Vec2::new(tab_w - 4.0, rect.height() - 8.0),
+        );
+        let resp = ui.interact(r, ui.id().with(("tab", i)), Sense::click());
+        let active = i == w.active;
+        if active {
+            ui.painter().rect_filled(r, CornerRadius::same(7), pal.bg);
+            ui.painter().rect_stroke(r, CornerRadius::same(7), Stroke::new(1.0_f32, pal.separator), egui::StrokeKind::Inside);
+        } else if resp.hovered() {
+            ui.painter().rect_filled(r, CornerRadius::same(7), pal.hover);
+        }
+        let close_r = Rect::from_center_size(Pos2::new(r.right() - 13.0, r.center().y), Vec2::splat(16.0));
+        let close = ui.interact(close_r, ui.id().with(("tab_close", i)), Sense::click());
+        let label = elide(ui, &tab.loc.title(), r.width() - 44.0, &font);
+        ui.painter().text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            label,
+            if active { bold(12.5) } else { font.clone() },
+            if active { pal.text } else { pal.text_dim },
+        );
+        if resp.hovered() || close.hovered() {
+            if close.hovered() {
+                ui.painter().rect_filled(close_r, CornerRadius::same(4), pal.pressed);
+            }
+            icons::glyph_scaled(ui.painter(), close_r.center(), Glyph::Close, pal.text_dim, 0.55);
+        }
+        if close.clicked() || resp.middle_clicked() {
+            cmds.push(TabCmd::Close(i));
+        } else if resp.clicked() {
+            cmds.push(TabCmd::Select(i));
+        }
+    }
+    let plus = Rect::from_center_size(Pos2::new(rect.left() + 8.0 + n as f32 * tab_w + plus_w / 2.0, rect.center().y), Vec2::splat(24.0));
+    let resp = ui.interact(plus, ui.id().with("tab_plus"), Sense::click()).on_hover_text(tr("New Tab"));
+    if resp.hovered() {
+        ui.painter().rect_filled(plus, CornerRadius::same(6), pal.hover);
+    }
+    let c = plus.center();
+    let st = Stroke::new(1.5_f32, pal.text_dim);
+    ui.painter().line_segment([c - Vec2::new(5.0, 0.0), c + Vec2::new(5.0, 0.0)], st);
+    ui.painter().line_segment([c - Vec2::new(0.0, 5.0), c + Vec2::new(0.0, 5.0)], st);
+    if resp.clicked() {
+        cmds.push(TabCmd::New(w.tabs[w.active].loc.clone()));
+    }
+}

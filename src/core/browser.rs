@@ -92,6 +92,10 @@ pub enum Action {
     ImportDropped(Vec<PathBuf>),
     Undo,
     Redo,
+    /// Open a location in a new tab of this window.
+    NewTab(Location),
+    /// Open the folder at this visible index in a new tab.
+    OpenInNewTab(usize),
     NativeProperties(PathBuf),
     /// Space bar preview of an item.
     Preview(usize),
@@ -105,6 +109,8 @@ pub struct Env<'a> {
     pub settings: &'a Settings,
     pub clipboard: &'a mut Clipboard,
     pub new_windows: &'a mut Vec<Location>,
+    /// Tabs to open in the current window.
+    pub new_tabs: &'a mut Vec<Location>,
     pub jobs: &'a Jobs,
     pub undo: &'a mut UndoStack,
 }
@@ -539,6 +545,12 @@ impl Browser {
                 }
             }
             Action::NewWindow => env.new_windows.push(self.loc.clone()),
+            Action::NewTab(loc) => env.new_tabs.push(loc),
+            Action::OpenInNewTab(vi) => {
+                if let Some(e) = self.entry(vi).filter(|e| e.is_dir) {
+                    env.new_tabs.push(Location::Dir(e.path.clone()));
+                }
+            }
             Action::Properties(vi) => {
                 let path = match vi {
                     Some(vi) => self.entry(vi).map(|e| e.path.clone()),

@@ -103,15 +103,35 @@ impl Shared {
     }
 }
 
+/// One Nautix window: its tabs (each a full [`Browser`]) and which one is shown.
+pub struct Window {
+    pub tabs: Vec<Browser>,
+    pub active: usize,
+    /// Last title sent to the OS (avoids a viewport command every frame).
+    pub title: String,
+    /// Frames left in which the window asks to be brought to the front.
+    pub focus_frames: u8,
+}
+
+impl Window {
+    pub fn new(loc: Location, s: &Settings) -> Self {
+        Window { tabs: vec![Browser::new(loc, s)], active: 0, title: String::new(), focus_frames: 0 }
+    }
+
+    pub fn browsers_mut(&mut self) -> impl Iterator<Item = &mut Browser> {
+        self.tabs.iter_mut()
+    }
+}
+
 struct ExtraWindow {
     id: ViewportId,
-    browser: Browser,
+    win: Window,
     open: bool,
 }
 
 pub struct NautixApp {
     shared: Shared,
-    main: Browser,
+    main: Window,
     extra: Vec<ExtraWindow>,
     next_window: u64,
     ipc: Option<Receiver<Option<PathBuf>>>,
@@ -170,7 +190,7 @@ impl NautixApp {
         };
         shared.rebuild_places();
         let loc = start.map(Location::Dir).unwrap_or_else(|| shared.start_location());
-        let main = Browser::new(loc, &shared.settings);
+        let main = Window::new(loc, &shared.settings);
         NautixApp {
             listing_key: settings.listing_key(),
             applied_lang: Some(settings.language),
@@ -225,9 +245,13 @@ impl NautixApp {
     }
 
     fn for_each_browser(&mut self, mut f: impl FnMut(&mut Browser, &Settings)) {
-        f(&mut self.main, &self.shared.settings);
+        for b in self.main.browsers_mut() {
+            f(b, &self.shared.settings);
+        }
         for w in &mut self.extra {
-            f(&mut w.browser, &self.shared.settings);
+            for b in w.win.browsers_mut() {
+                f(b, &self.shared.settings);
+            }
         }
     }
 
@@ -246,13 +270,9 @@ impl NautixApp {
         self.for_each_browser(|b, s| b.reload(s));
         for done in &finished {
             let settings = &self.shared.settings;
-            if self.main.id == done.browser {
-                self.main.finish_job(done, settings);
-            }
-            for w in &mut self.extra {
-                if w.browser.id == done.browser {
-                    w.browser.finish_job(done, settings);
-                }
+            let all = self.main.tabs.iter_mut().chain(self.extra.iter_mut().flat_map(|w| w.win.tabs.iter_mut()));
+            for b in all.filter(|b| b.id == done.browser) {
+                b.finish_job(done, settings);
             }
         }
     }
@@ -287,7 +307,10 @@ impl NautixApp {
         for loc in std::mem::take(&mut self.shared.new_windows) {
             let id = ViewportId::from_hash_of(("nautix-window", self.next_window));
             self.next_window += 1;
-            self.extra.push(ExtraWindow { id, browser: Browser::new(loc, &self.shared.settings), open: true });
+            let mut win = Window::new(loc, &self.shared.settings);
+            // Like Explorer: a window opened with Win+E (or a second launch) comes to the front.
+            win.focus_frames = 4;
+            self.extra.push(ExtraWindow { id, win, open: true });
         }
     }
 }
@@ -321,7 +344,7 @@ impl eframe::App for NautixApp {
         for w in &mut self.extra {
             let builder = window_builder(&shared.settings);
             ctx.show_viewport_immediate(w.id, builder, |ctx, _class| {
-                crate::ui::draw_window(ctx, &mut w.browser, shared, false);
+                crate::ui::draw_window(ctx, &mut w.win, shared, false);
                 if ctx.input(|i| i.viewport().close_requested()) {
                     w.open = false;
                 }

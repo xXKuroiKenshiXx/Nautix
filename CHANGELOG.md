@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org).
 ## [Unreleased]
 
 ### Added
+- Tabs: Ctrl+T, Ctrl+W, Ctrl+Tab, middle-click or "Open in New Tab"; the tab strip only appears with two or more tabs.
+- A window opened with Win+E (or a second launch) comes to the front, even when everything is minimized.
 - Undo / redo for move, copy, paste, rename, new folder and Move to Trash (Ctrl+Z / Ctrl+Y).
 - Cut, copy and paste work with Explorer in both directions (system file clipboard).
 - Drag animation: dragged items fly to the pointer and stack with a count badge.

@@ -58,7 +58,10 @@ Linux needs: `libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-d
 
 | Keys | Action |
 |---|---|
-| Ctrl+N / Ctrl+W | New window / close window |
+| Ctrl+N | New window |
+| Ctrl+T / Ctrl+W | New tab / close tab (or window) |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+| Middle-click a folder | Open it in a new tab |
 | Alt+← / Alt+→ / Alt+↑ / Backspace | Back / forward / parent folder |
 | Ctrl+L or Alt+D | Edit the address |
 | Ctrl+F (or just type) | Search in this folder |

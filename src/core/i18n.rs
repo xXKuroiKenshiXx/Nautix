@@ -317,6 +317,8 @@ fn es(s: &str) -> Option<&'static str> {
         }
         "Low" => "Bajo",
         "High" => "Alto",
+        "New Tab" => "Nueva pestaña",
+        "Open in New Tab" => "Abrir en una pestaña nueva",
         // Accent colours
         "Blue" => "Azul",
         "Purple" => "Morado",

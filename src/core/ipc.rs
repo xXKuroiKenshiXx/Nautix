@@ -42,6 +42,11 @@ pub fn forward(path: Option<&Path>) -> bool {
     let Some(text) = instance_file().and_then(|f| std::fs::read_to_string(f).ok()) else { return false };
     let mut it = text.split_whitespace();
     let (Some(port), Some(token)) = (it.next().and_then(|p| p.parse::<u16>().ok()), it.next()) else { return false };
+    // Windows only lets the process that received the user's input (this one,
+    // started by Win+E) bring a window to the front; pass that right on.
+    if let Some(pid) = it.next().and_then(|p| p.parse::<u32>().ok()) {
+        allow_foreground(pid);
+    }
     let Ok(mut s) = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), Duration::from_millis(300)) else {
         return false;
     };
@@ -61,7 +66,7 @@ pub fn serve(notify: impl Fn() + Send + 'static) -> Option<Receiver<Option<PathB
     let token = random_token();
     let file = instance_file()?;
     std::fs::create_dir_all(file.parent()?).ok()?;
-    std::fs::write(&file, format!("{port} {token}")).ok()?;
+    std::fs::write(&file, format!("{port} {token} {}", std::process::id())).ok()?;
     let (tx, rx) = channel();
     std::thread::Builder::new()
         .name("ipc".into())
@@ -92,3 +97,16 @@ pub fn serve(notify: impl Fn() + Send + 'static) -> Option<Receiver<Option<PathB
         .ok()?;
     Some(rx)
 }
+
+#[cfg(windows)]
+fn allow_foreground(pid: u32) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn AllowSetForegroundWindow(pid: u32) -> i32;
+    }
+    // SAFETY: plain call with a process id.
+    unsafe { AllowSetForegroundWindow(pid) };
+}
+
+#[cfg(not(windows))]
+fn allow_foreground(_: u32) {}

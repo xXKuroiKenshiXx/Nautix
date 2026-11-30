@@ -216,6 +216,10 @@ fn item_response(ui: &egui::Ui, resp: &egui::Response, vi: usize, b: &mut Browse
         b.click_item(vi, false, false);
     }
     let one = b.selected.len() == 1 && !(b.select_mode && !b.marked.is_empty());
+    let is_dir = b.entry(vi).is_some_and(|e| e.is_dir);
+    if resp.middle_clicked() && is_dir {
+        actions.push(Action::OpenInNewTab(vi));
+    }
     let has_clip = s.clipboard.is_some() || crate::core::osclip::has_files();
     resp.context_menu(|ui| {
         move_to_menu(ui, s, actions);
@@ -226,6 +230,9 @@ fn item_response(ui: &egui::Ui, resp: &egui::Response, vi: usize, b: &mut Browse
             }
         };
         item(ui, true, "Open", Action::Open(vi));
+        if is_dir {
+            item(ui, true, "Open in New Tab", Action::OpenInNewTab(vi));
+        }
         item(ui, true, "Quick Look", Action::Preview(vi));
         ui.separator();
         item(ui, true, "Move to Trash", Action::Trash);
