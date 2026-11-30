@@ -86,7 +86,7 @@ pub fn draw_window(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, root: b
     );
 
     dialogs::toast(ctx, b, content);
-    if root {
+    if s.prefs_viewport.map_or(root, |v| v == vid) {
         prefs::window(ctx, s);
     }
     dialogs::show(ctx, b, s, &mut actions);
@@ -111,6 +111,7 @@ pub fn draw_window(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, root: b
 
 /// Keyboard shortcuts, Ctrl+wheel zoom and type-to-search.
 fn handle_input(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, actions: &mut Vec<Action>) {
+    let vid = ctx.viewport_id();
     if b.dialog.is_some() {
         return;
     }
@@ -162,6 +163,7 @@ fn handle_input(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, actions: &
         }
         if i.consume_key(M::COMMAND, Key::Comma) {
             s.prefs_open = !s.prefs_open;
+            s.prefs_viewport = Some(vid);
         }
         if i.consume_key(M::COMMAND, Key::N) {
             actions.push(Action::NewWindow);

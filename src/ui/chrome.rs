@@ -589,6 +589,7 @@ fn more_menu(ui: &mut egui::Ui, b: &mut Browser, s: &mut Shared, actions: &mut V
         ui.separator();
         if ui.button(tr("Settings…")).clicked() {
             s.prefs_open = true;
+            s.prefs_viewport = Some(ui.ctx().viewport_id());
         }
         if ui.button(tr("About Nautix")).clicked() {
             b.dialog = Some(crate::core::browser::Dialog::About);
@@ -719,3 +720,45 @@ fn path_bar(ui: &mut egui::Ui, b: &Browser, s: &Shared, actions: &mut Vec<Action
         }
     }
 }
+
+/// Windows 11 draws its own 1 px border and ~8 px rounded corners around every
+/// top-level window. Nautix paints its own corners (radius from Settings), so the
+/// native ones are turned off on every Nautix window — otherwise a second, darker
+/// border shows around the rounded corners.
+#[cfg(windows)]
+pub fn fix_native_frames() {
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(cb: extern "system" fn(isize, isize) -> i32, param: isize) -> i32;
+        fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+    }
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const c_void, size: u32) -> i32;
+    }
+    use std::ffi::c_void;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWCP_DONOTROUND: u32 = 1;
+    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+    extern "system" fn each(hwnd: isize, own_pid: isize) -> i32 {
+        let mut pid = 0u32;
+        // SAFETY: plain Win32 calls on a window handle given to us by EnumWindows;
+        // the attribute values live on this stack frame for the duration of the call.
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid as isize == own_pid {
+                let corners = DWMWCP_DONOTROUND;
+                let border = DWMWA_COLOR_NONE;
+                DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners as *const u32 as *const c_void, 4);
+                DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border as *const u32 as *const c_void, 4);
+            }
+        }
+        1
+    }
+    // SAFETY: the callback only reads its arguments.
+    unsafe { EnumWindows(each, std::process::id() as isize) };
+}
+
+#[cfg(not(windows))]
+pub fn fix_native_frames() {}

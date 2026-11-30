@@ -39,6 +39,8 @@ pub struct Shared {
     pub integration_error: Option<String>,
     pub started_renderer: RendererKind,
     pub prefs_open: bool,
+    /// Window (viewport) that shows the Settings window.
+    pub prefs_viewport: Option<ViewportId>,
     pub prefs_tab: PrefsTab,
     pub logo: Option<egui::TextureHandle>,
     pub favorites: Vec<Place>,
@@ -110,6 +112,8 @@ pub struct NautixApp {
     applied_zoom: f32,
     applied_lang: Option<i18n::Lang>,
     listing_key: (SortKey, bool, bool, bool),
+    frame_fix_count: usize,
+    frame_fix_frames: u8,
 }
 
 impl NautixApp {
@@ -134,6 +138,7 @@ impl NautixApp {
             default_fm: crate::core::integration::is_default(),
             integration_error: None,
             prefs_open: false,
+            prefs_viewport: None,
             prefs_tab: PrefsTab::General,
             logo: None,
             favorites: Vec::new(),
@@ -160,6 +165,8 @@ impl NautixApp {
             ipc,
             applied_style: None,
             applied_zoom: 0.0,
+            frame_fix_count: 0,
+            frame_fix_frames: 0,
         }
     }
 
@@ -254,6 +261,19 @@ impl eframe::App for NautixApp {
             });
         }
         self.extra.retain(|w| w.open);
+
+        // New windows appear one frame after they are requested: re-apply the
+        // native frame settings for a few frames whenever the window count changes.
+        let count = self.extra.len() + 1;
+        if count != self.frame_fix_count {
+            self.frame_fix_count = count;
+            self.frame_fix_frames = 5;
+        }
+        if self.frame_fix_frames > 0 {
+            self.frame_fix_frames -= 1;
+            crate::ui::chrome::fix_native_frames();
+            ctx.request_repaint();
+        }
 
         if self.shared.settings != self.saved {
             self.shared.settings.save();

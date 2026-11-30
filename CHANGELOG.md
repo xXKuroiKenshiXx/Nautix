@@ -3,6 +3,12 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com),
 and versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Fixed
+- Windows opened while Nautix was already running showed a second, darker border around the rounded corners.
+- Settings now opens in the window it was requested from (it used to open only in the first window, even when minimized).
+
 ## [1.0.0] - 2026-11-29
 
 First public release.
