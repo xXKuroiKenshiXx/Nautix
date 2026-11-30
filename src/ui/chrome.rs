@@ -802,7 +802,14 @@ pub fn fix_native_frames() {}
 /// Tabs as GNOME-workspace-style dots in a small floating pill, centred above the
 /// bottom bars. The active tab is a wider accent dot; click to switch, hover shows
 /// the folder name, middle-click closes.
-pub fn tab_dots(ctx: &egui::Context, w: &crate::app::Window, pal: &Palette, st: &Settings, bottom: f32, cmds: &mut Vec<crate::ui::TabCmd>) {
+pub fn tab_dots(
+    ctx: &egui::Context,
+    w: &crate::app::Window,
+    pal: &Palette,
+    st: &Settings,
+    bottom: f32,
+    cmds: &mut Vec<crate::ui::TabCmd>,
+) -> Option<Rect> {
     use crate::core::settings::{DotsFade, DotsPos};
     use crate::ui::TabCmd;
     let screen = ctx.screen_rect();
@@ -831,15 +838,8 @@ pub fn tab_dots(ctx: &egui::Context, w: &crate::app::Window, pal: &Palette, st: 
     if recent {
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
-    // Mouse wheel over the dots switches tabs.
-    if hovered {
-        let wheel = ctx.input(|i| i.raw_scroll_delta.y);
-        if wheel != 0.0 {
-            cmds.push(TabCmd::Next(if wheel > 0.0 { -1 } else { 1 }));
-        }
-    }
     if a <= 0.01 {
-        return;
+        return Some(pill.expand(10.0));
     }
     egui::Area::new(egui::Id::new("tab_dots")).order(egui::Order::Foreground).fixed_pos(pill.min).show(ctx, |ui| {
         let p = ui.painter();
@@ -876,4 +876,5 @@ pub fn tab_dots(ctx: &egui::Context, w: &crate::app::Window, pal: &Palette, st: 
             x += dw + gap;
         }
     });
+    Some(pill.expand(10.0))
 }

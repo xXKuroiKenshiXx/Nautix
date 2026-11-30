@@ -32,7 +32,9 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: app::window_builder(&settings),
         renderer: if vulkan { eframe::Renderer::Wgpu } else { eframe::Renderer::Glow },
-        vsync: settings.vsync,
+        // Each window would wait for vblank in turn (N windows = 1/N frame rate).
+        // Nautix only repaints on input, so no busy loop without vsync.
+        vsync: vulkan && settings.vsync,
         multisampling: 0,
         depth_buffer: 0,
         stencil_buffer: 0,

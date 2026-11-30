@@ -49,12 +49,26 @@ pub fn draw_window(ctx: &egui::Context, w: &mut Window, s: &mut Shared, root: bo
     }
     let vid = ctx.viewport_id();
     let mut tab_cmds: Vec<TabCmd> = tab_keys(ctx, w, s);
+    if let Some(r) = w.dots_rect.filter(|_| w.tabs.len() > 1) {
+        if ctx.pointer_latest_pos().is_some_and(|p| r.contains(p)) {
+            let wheel = ctx.input_mut(|i| {
+                let y = i.raw_scroll_delta.y;
+                i.raw_scroll_delta = egui::Vec2::ZERO;
+                i.smooth_scroll_delta = egui::Vec2::ZERO;
+                y
+            });
+            if wheel != 0.0 {
+                tab_cmds.push(TabCmd::Next(if wheel > 0.0 { -1 } else { 1 }));
+            }
+        }
+    }
     let mut new_tabs = Vec::new();
     draw_tab(ctx, w, s, root, vid, &mut new_tabs);
     // GNOME-style dots (only with two or more tabs), floating above the bottom bars.
+    w.dots_rect = None;
     if w.tabs.len() > 1 {
         let bottom = if s.settings.show_pathbar { PATHBAR_H } else { 0.0 } + if s.settings.show_statusbar { STATUS_H } else { 0.0 };
-        chrome::tab_dots(ctx, w, &s.pal, &s.settings, bottom, &mut tab_cmds);
+        w.dots_rect = chrome::tab_dots(ctx, w, &s.pal, &s.settings, bottom, &mut tab_cmds);
     }
     tab_cmds.extend(new_tabs.into_iter().map(TabCmd::New));
     apply_tab_cmds(ctx, w, s, tab_cmds);

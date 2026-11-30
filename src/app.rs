@@ -115,11 +115,13 @@ pub struct Window {
     pub focus_frames: u8,
     /// Last time tabs were switched/opened/closed (keeps the dots fully visible briefly).
     pub tabs_used: Option<std::time::Instant>,
+    /// Where the tab dots were drawn last frame (wheel there switches tabs, never scrolls).
+    pub dots_rect: Option<egui::Rect>,
 }
 
 impl Window {
     pub fn new(loc: Location, s: &Settings) -> Self {
-        Window { tabs: vec![Browser::new(loc, s)], active: 0, title: String::new(), focus_frames: 0, tabs_used: None }
+        Window { tabs: vec![Browser::new(loc, s)], active: 0, title: String::new(), focus_frames: 0, tabs_used: None, dots_rect: None }
     }
 
     pub fn browsers_mut(&mut self) -> impl Iterator<Item = &mut Browser> {
