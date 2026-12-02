@@ -10,6 +10,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+#[cfg(feature = "bench")]
+mod bench;
 mod core;
 mod logo;
 mod ui;
@@ -18,6 +20,11 @@ use crate::core::settings::{RendererKind, Settings};
 use std::path::PathBuf;
 
 fn main() -> eframe::Result {
+    #[cfg(feature = "bench")]
+    if std::env::args().any(|a| a == "--bench") {
+        bench::run();
+        return Ok(());
+    }
     crate::core::volumes::quiet_errors();
     let settings = Settings::load();
     let start = std::env::args_os().nth(1).map(PathBuf::from).filter(|p| p.is_dir());
@@ -41,7 +48,20 @@ fn main() -> eframe::Result {
         wgpu_options: lean_vulkan(settings.vsync),
         ..Default::default()
     };
-    eframe::run_native("Nautix", options, Box::new(move |cc| Ok(Box::new(app::NautixApp::new(cc, settings, start)))))
+    // Read fonts, build the sidebar and list the first folder while the GPU
+    // context is created (startup goes from ~250 ms to ~190 ms).
+    let preload = {
+        let s = settings.clone();
+        std::thread::spawn(move || app::preload(&s, start))
+    };
+    eframe::run_native(
+        "Nautix",
+        options,
+        Box::new(move |cc| {
+            let pre = preload.join().map_err(|_| "startup thread failed")?;
+            Ok(Box::new(app::NautixApp::new(cc, settings, pre)))
+        }),
+    )
 }
 
 /// Vulkan setup tuned for a 2D app: Vulkan only (no DX12/GL probing), no debug

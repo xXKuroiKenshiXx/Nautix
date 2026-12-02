@@ -72,9 +72,20 @@ pub struct Shared {
 
 impl Shared {
     fn rebuild_places(&mut self) {
-        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
-        self.favorites = vec![Place { key: "home", label: tr("Home").into(), loc: Location::Dir(home), glyph: Glyph::Home }];
-        self.emblems.clear();
+        (self.favorites, self.emblems, self.drives) = places(&self.settings);
+    }
+
+    fn start_location(&self) -> Location {
+        start_location(&self.settings)
+    }
+}
+
+/// Sidebar favorites (user order applied), special-folder emblems and drives.
+fn places(settings: &Settings) -> (Vec<Place>, HashMap<PathBuf, Glyph>, Vec<Volume>) {
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+    let mut favorites = vec![Place { key: "home", label: tr("Home").into(), loc: Location::Dir(home), glyph: Glyph::Home }];
+    let mut emblems = HashMap::new();
+    {
         let user_dirs = [
             (dirs::desktop_dir(), "desktop", "Desktop", Glyph::Desktop),
             (dirs::document_dir(), "documents", "Documents", Glyph::Document),
@@ -85,23 +96,43 @@ impl Shared {
         ];
         for (p, key, label, glyph) in user_dirs {
             if let Some(p) = p.filter(|p| p.is_dir()) {
-                self.emblems.insert(p.clone(), glyph);
-                self.favorites.push(Place { key, label: tr(label).into(), loc: Location::Dir(p), glyph });
+                emblems.insert(p.clone(), glyph);
+                favorites.push(Place { key, label: tr(label).into(), loc: Location::Dir(p), glyph });
             }
         }
-        // Apply the user's drag-and-drop order (unknown entries keep their default place).
-        let order: Vec<&str> = self.settings.favorites_order.split(',').collect();
-        self.favorites[1..].sort_by_key(|p| order.iter().position(|k| *k == p.key).unwrap_or(usize::MAX));
-        self.drives = volumes::quick_list();
     }
+    // Apply the user's drag-and-drop order (unknown entries keep their default place).
+    let order: Vec<&str> = settings.favorites_order.split(',').collect();
+    favorites[1..].sort_by_key(|p| order.iter().position(|k| *k == p.key).unwrap_or(usize::MAX));
+    (favorites, emblems, volumes::quick_list())
+}
 
-    fn start_location(&self) -> Location {
-        let home = || dirs::home_dir().map_or(Location::Computer, Location::Dir);
-        match self.settings.start_in {
-            StartIn::Home => home(),
-            StartIn::Computer => Location::Computer,
-            StartIn::Last => Some(PathBuf::from(&self.settings.last_dir)).filter(|p| p.is_dir()).map_or_else(home, Location::Dir),
-        }
+fn start_location(settings: &Settings) -> Location {
+    let home = || dirs::home_dir().map_or(Location::Computer, Location::Dir);
+    match settings.start_in {
+        StartIn::Home => home(),
+        StartIn::Computer => Location::Computer,
+        StartIn::Last => Some(PathBuf::from(&settings.last_dir)).filter(|p| p.is_dir()).map_or_else(home, Location::Dir),
+    }
+}
+
+/// Work that does not need the GPU: done on a thread while the OpenGL window is
+/// being created (~170 ms of driver time), instead of after it.
+pub struct Preload {
+    fonts: theme::FontBytes,
+    places: (Vec<Place>, HashMap<PathBuf, Glyph>, Vec<Volume>),
+    history: crate::core::history::History,
+    window: Window,
+}
+
+pub fn preload(settings: &Settings, start: Option<PathBuf>) -> Preload {
+    i18n::set(settings.language);
+    let loc = start.map(Location::Dir).unwrap_or_else(|| start_location(settings));
+    Preload {
+        fonts: theme::read_fonts(),
+        places: places(settings),
+        history: crate::core::history::History::load(),
+        window: Window::new(loc, settings),
     }
 }
 
@@ -151,8 +182,9 @@ pub struct NautixApp {
 }
 
 impl NautixApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, settings: Settings, start: Option<PathBuf>) -> Self {
-        theme::install_fonts(&cc.egui_ctx);
+    pub fn new(cc: &eframe::CreationContext<'_>, settings: Settings, pre: Preload) -> Self {
+        let Preload { fonts, places, history, window: main } = pre;
+        theme::install_fonts(&cc.egui_ctx, fonts);
         // We own Ctrl+/-: it resizes icons instead of zooming the whole UI.
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         i18n::set(settings.language);
@@ -167,7 +199,7 @@ impl NautixApp {
             settings: settings.clone(),
             clipboard: None,
             thumbs: Thumbs::new(&cc.egui_ctx),
-            history: crate::core::history::History::load(),
+            history,
             jobs: {
                 let ctx = cc.egui_ctx.clone();
                 crate::core::ops::Jobs::new(move || ctx.request_repaint())
@@ -195,9 +227,7 @@ impl NautixApp {
             drag_needs_capture: false,
             pal: Palette::new(false, ACCENTS[0].1),
         };
-        shared.rebuild_places();
-        let loc = start.map(Location::Dir).unwrap_or_else(|| shared.start_location());
-        let main = Window::new(loc, &shared.settings);
+        (shared.favorites, shared.emblems, shared.drives) = places;
         NautixApp {
             listing_key: settings.listing_key(),
             applied_lang: Some(settings.language),

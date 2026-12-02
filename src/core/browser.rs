@@ -214,13 +214,18 @@ impl Browser {
     }
 
     /// Keeps a copy of a folder listing (bounded by Settings → Memory use).
-    fn remember(&mut self, dir: &Path, entries: &[Entry], s: &Settings) {
+    /// Moves the listing we are leaving into the Back/Forward cache — a move, not a
+    /// copy, so leaving a 17 000-item folder costs nothing (bounded by Memory use).
+    fn stash_current(&mut self, next: &Path, s: &Settings) {
         let max = s.memory.folders();
-        if max == 0 {
+        let Location::Dir(cur) = &self.loc else { return };
+        if max == 0 || cur.as_path() == next || self.entries.is_empty() {
             return;
         }
-        if self.cache.insert(dir.to_path_buf(), entries.to_vec()).is_none() {
-            self.cache_order.push_back(dir.to_path_buf());
+        let cur = cur.clone();
+        let entries = std::mem::take(&mut self.entries);
+        if self.cache.insert(cur.clone(), entries).is_none() {
+            self.cache_order.push_back(cur);
         }
         while self.cache_order.len() > max {
             if let Some(old) = self.cache_order.pop_front() {
@@ -250,12 +255,17 @@ impl Browser {
             }
             Location::Dir(p) if !fresh && self.cache.contains_key(p) => {
                 // Show the remembered listing now; re-read it on the next frame.
-                self.entries = self.cache[p].clone();
+                let cached = self.cache.remove(p).unwrap_or_default();
+                self.cache_order.retain(|c| c != p);
+                self.stash_current(p, s);
+                self.entries = cached;
                 self.refresh_pending = true;
             }
             Location::Dir(p) => match fsops::list_dir(p) {
                 Ok(entries) => {
-                    self.remember(p, &entries, s);
+                    if !fresh {
+                        self.stash_current(p, s);
+                    }
                     self.entries = entries;
                     self.free = volumes::free_space(p);
                 }
@@ -297,7 +307,8 @@ impl Browser {
         let es = &self.entries;
         let mut v: Vec<usize> =
             (0..es.len()).filter(|&i| (s.show_hidden || !es[i].hidden) && (q.is_empty() || es[i].lower.contains(&q))).collect();
-        v.sort_by(|&a, &b| {
+        // Unstable sort: ties never happen (the name always breaks them) and it is faster.
+        v.sort_unstable_by(|&a, &b| {
             let (a, b) = (&es[a], &es[b]);
             let dirs = if s.folders_first { b.is_dir.cmp(&a.is_dir) } else { std::cmp::Ordering::Equal };
             let key = match s.sort {

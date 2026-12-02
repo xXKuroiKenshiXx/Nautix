@@ -109,24 +109,31 @@ Read in this order. `core/` never draws; `ui/` never touches the disk directly �
 To add a language: add a `Lang` variant and a table in `core/i18n.rs`.
 To add an action: add an `Action` variant, handle it in `Browser::apply`, emit it from the UI.
 
-## Performance (measured on Windows 11, RTX 3090 Ti, release build)
+## Performance (Windows 11, RTX 3090 Ti, release build, medians)
 
-| | OpenGL (default) | Vulkan |
+| | Before tuning | Now |
 |---|---|---|
-| Window visible after launch | ~190 ms | ~380 ms |
-| Close | ~100 ms | ~140 ms |
-| RAM, one window | ~86 MB | ~194 MB (was ~315 MB before tuning) |
+| Cold start to window (folder with 17 411 items) | 268 ms | **204 ms** |
+| New window (second launch / Win+E) | 63 ms | **≈47 ms** |
+| Open WinSxS (17 411 items: list + sort) | 62.5 ms | **40.8 ms** |
+| Sort WinSxS | 45.2 ms | **7.7 ms** |
+| List System32 (5 044 items) | 4.4 ms | **3.8 ms** |
+| RAM after start | 118 MB | **110 MB** |
+| RAM with 8 windows | 347 MB | **331 MB** |
 
-| 5 windows open | RAM |
-|---|---|
-| One process (default) | ~123 MB |
-| 5 separate processes | ~536 MB |
+What made the difference, each measured before and after:
 
-Vulkan is tuned in `main.rs` (`lean_vulkan`): Vulkan-only instance, no debug or overlay
-layers, `MemoryHints::MemoryUsage`, one frame in flight.
+- **Allocation-free natural sort** (`fsops::natural_cmp`) and an unstable sort: 5.9× faster sorting.
+- **Native listing** with `FindFirstFileExW` (basic info level, `FIND_FIRST_EX_LARGE_FETCH`), building entries straight from the listing.
+- **Move, don't copy**: folders you leave move into the Back/Forward cache instead of being cloned.
+- **Parallel startup**: fonts, sidebar places and the first folder are prepared on a thread while the GPU driver creates the window.
+- **No vsync on OpenGL** with several windows (each one waited for vblank in turn).
 
-Most of the RAM is the GPU driver, loaded once per process. That is why extra
-windows open inside the running process (`core/ipc.rs`).
+Tried and rejected: **mimalloc** made listing 20–44 % faster but raised RAM from 110 to 151 MB.
+
+Reproduce: `cargo run --release --features bench -- --bench` (listing, sorting, search, open folder).
+
+OpenGL is the default; Vulkan is optional and tuned in `main.rs` (`lean_vulkan`) but uses more RAM.
 
 ## Security model
 

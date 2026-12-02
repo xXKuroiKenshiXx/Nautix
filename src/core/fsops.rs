@@ -21,6 +21,19 @@ pub struct Entry {
 }
 
 pub fn list_dir(path: &Path) -> io::Result<Vec<Entry>> {
+    #[cfg(windows)]
+    {
+        win_list::list(path)
+    }
+    #[cfg(not(windows))]
+    {
+        list_dir_std(path)
+    }
+}
+
+/// Portable listing through `std::fs::read_dir`.
+#[cfg_attr(windows, allow(dead_code))]
+fn list_dir_std(path: &Path) -> io::Result<Vec<Entry>> {
     let mut out = Vec::new();
     for de in std::fs::read_dir(path)? {
         let Ok(de) = de else { continue };
@@ -46,7 +59,110 @@ pub fn list_dir(path: &Path) -> io::Result<Vec<Entry>> {
     Ok(out)
 }
 
+/// Windows listing straight from `FindFirstFileExW` with the basic info level
+/// (no 8.3 short names) and `FIND_FIRST_EX_LARGE_FETCH` (bigger batches per
+/// kernel call). Every field comes from the listing itself: no extra syscalls.
 #[cfg(windows)]
+mod win_list {
+    use super::{sanitize, Entry};
+    use std::ffi::OsString;
+    use std::io;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::path::Path;
+    use std::time::{Duration, SystemTime};
+
+    #[repr(C)]
+    struct FindData {
+        attributes: u32,
+        created: [u32; 2],
+        accessed: [u32; 2],
+        written: [u32; 2],
+        size_high: u32,
+        size_low: u32,
+        reserved: [u32; 2],
+        name: [u16; 260],
+        alt_name: [u16; 14],
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn FindFirstFileExW(name: *const u16, level: i32, data: *mut FindData, op: i32, filter: *const u8, flags: u32) -> isize;
+        fn FindNextFileW(handle: isize, data: *mut FindData) -> i32;
+        fn FindClose(handle: isize) -> i32;
+    }
+
+    const FIND_EX_INFO_BASIC: i32 = 1;
+    const FIND_FIRST_EX_LARGE_FETCH: u32 = 2;
+    const INVALID: isize = -1;
+    const DIRECTORY: u32 = 0x10;
+    const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
+    /// 100 ns ticks between 1601-01-01 and 1970-01-01.
+    const EPOCH_DIFF: u64 = 116_444_736_000_000_000;
+
+    fn filetime(t: [u32; 2]) -> Option<SystemTime> {
+        let ticks = ((t[1] as u64) << 32) | t[0] as u64;
+        ticks.checked_sub(EPOCH_DIFF).map(|d| SystemTime::UNIX_EPOCH + Duration::from_nanos(d.saturating_mul(100)))
+    }
+
+    pub fn list(dir: &Path) -> io::Result<Vec<Entry>> {
+        let mut pattern: Vec<u16> = dir.as_os_str().encode_wide().collect();
+        const BACKSLASH: u16 = b'\\' as u16;
+        if pattern.len() > 240 && !pattern.starts_with(&[BACKSLASH, BACKSLASH]) {
+            // Long paths need the \\?\ prefix.
+            let mut long: Vec<u16> = r"\\?\".encode_utf16().collect();
+            long.extend(pattern);
+            pattern = long;
+        }
+        if !matches!(pattern.last(), Some(&c) if c == BACKSLASH || c == b'/' as u16) {
+            pattern.push(BACKSLASH);
+        }
+        pattern.extend([b'*' as u16, 0]);
+        // SAFETY: zeroed POD out-struct; `pattern` is NUL-terminated; the handle is
+        // always closed before returning.
+        let mut fd: FindData = unsafe { std::mem::zeroed() };
+        let handle =
+            unsafe { FindFirstFileExW(pattern.as_ptr(), FIND_EX_INFO_BASIC, &mut fd, 0, std::ptr::null(), FIND_FIRST_EX_LARGE_FETCH) };
+        if handle == INVALID {
+            return Err(io::Error::last_os_error());
+        }
+        let mut out = Vec::with_capacity(256);
+        loop {
+            let len = fd.name.iter().position(|&c| c == 0).unwrap_or(fd.name.len());
+            let wide = &fd.name[..len];
+            let dot = wide == [b'.' as u16] || wide == [b'.' as u16, b'.' as u16];
+            if !dot {
+                let name = String::from_utf16_lossy(wide);
+                let is_dir = fd.attributes & DIRECTORY != 0;
+                let path = dir.join(OsString::from_wide(wide));
+                let ext = if is_dir {
+                    String::new()
+                } else {
+                    name.rfind('.').filter(|&i| i > 0).map(|i| name[i + 1..].to_lowercase()).unwrap_or_default()
+                };
+                out.push(Entry {
+                    label: sanitize(&name),
+                    lower: name.to_lowercase(),
+                    hidden: name.starts_with('.') || fd.attributes & HIDDEN_OR_SYSTEM != 0,
+                    size: if is_dir { 0 } else { ((fd.size_high as u64) << 32) | fd.size_low as u64 },
+                    modified: filetime(fd.written),
+                    path,
+                    is_dir,
+                    ext,
+                });
+            }
+            // SAFETY: valid handle from FindFirstFileExW.
+            if unsafe { FindNextFileW(handle, &mut fd) } == 0 {
+                break;
+            }
+        }
+        // SAFETY: closing the handle we opened.
+        unsafe { FindClose(handle) };
+        Ok(out)
+    }
+}
+
+#[cfg(windows)]
+#[allow(dead_code)]
 fn is_hidden_attr(meta: Option<&std::fs::Metadata>) -> bool {
     use std::os::windows::fs::MetadataExt;
     const HIDDEN: u32 = 0x2;
@@ -71,41 +187,36 @@ pub fn sanitize(name: &str) -> String {
         .collect()
 }
 
-/// Natural ordering: "file2" < "file10".
+/// Natural ordering: "file2" < "file10". Allocation-free: compares UTF-8 bytes
+/// (same order as comparing chars) and digit runs by value.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let (mut ai, mut bi) = (a.chars().peekable(), b.chars().peekable());
-    loop {
-        match (ai.peek().copied(), bi.peek().copied()) {
-            (None, None) => return Ordering::Equal,
-            (None, _) => return Ordering::Less,
-            (_, None) => return Ordering::Greater,
-            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
-                let na = take_digits(&mut ai);
-                let nb = take_digits(&mut bi);
-                let (ta, tb) = (na.trim_start_matches('0'), nb.trim_start_matches('0'));
-                let ord = ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb));
-                if ord != Ordering::Equal {
-                    return ord;
-                }
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        let (x, y) = (a[i], b[j]);
+        if x.is_ascii_digit() && y.is_ascii_digit() {
+            let (si, sj) = (i, j);
+            while i < a.len() && a[i].is_ascii_digit() {
+                i += 1;
             }
-            (Some(x), Some(y)) => {
-                if x != y {
-                    return x.cmp(&y);
-                }
-                ai.next();
-                bi.next();
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
             }
+            let trim = |d: &[u8]| -> usize { d.iter().position(|&c| c != b'0').unwrap_or(d.len()) };
+            let (na, nb) = (&a[si + trim(&a[si..i])..i], &b[sj + trim(&b[sj..j])..j]);
+            let ord = na.len().cmp(&nb.len()).then_with(|| na.cmp(nb));
+            if ord != Ordering::Equal {
+                return ord;
+            }
+        } else {
+            if x != y {
+                return x.cmp(&y);
+            }
+            i += 1;
+            j += 1;
         }
     }
-}
-
-fn take_digits(it: &mut std::iter::Peekable<std::str::Chars>) -> String {
-    let mut s = String::new();
-    while let Some(c) = it.peek().copied().filter(char::is_ascii_digit) {
-        s.push(c);
-        it.next();
-    }
-    s
+    (a.len() - i).cmp(&(b.len() - j))
 }
 
 pub fn display_name(p: &Path) -> String {
@@ -440,5 +551,25 @@ pub fn kind(e: &Entry) -> String {
         format!("{} {}", e.ext.to_uppercase(), tr(key))
     } else {
         tr(key).into()
+    }
+}
+
+#[cfg(test)]
+mod natural_tests {
+    use super::natural_cmp;
+    use std::cmp::Ordering::*;
+
+    #[test]
+    fn orders_like_humans() {
+        assert_eq!(natural_cmp("file2", "file10"), Less);
+        assert_eq!(natural_cmp("file10", "file2"), Greater);
+        assert_eq!(natural_cmp("file02", "file2"), Equal);
+        assert_eq!(natural_cmp("a", "ab"), Less);
+        assert_eq!(natural_cmp("", ""), Equal);
+        assert_eq!(natural_cmp("10.0.26100.1", "10.0.9200.1"), Greater);
+        assert_eq!(natural_cmp("ábc", "abc"), Greater);
+        let mut v = vec!["img12", "img1", "img2", "img10", "b", "a10b", "a2b"];
+        v.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(v, ["a2b", "a10b", "b", "img1", "img2", "img10", "img12"]);
     }
 }

@@ -340,6 +340,12 @@ fn es(s: &str) -> Option<&'static str> {
         "Reload" => "Recargar",
         "Edit Address" => "Editar dirección",
         "Select All" => "Seleccionar todo",
+        "Theme" => "Tema",
+        "Layout" => "Diseño",
+        "Buttons position" => "Posición de los botones",
+        "View" => "Vista",
+        "Content" => "Contenido",
+        "Order" => "Orden",
         // Accent colours
         "Blue" => "Azul",
         "Purple" => "Morado",

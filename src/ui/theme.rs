@@ -102,8 +102,13 @@ fn read_first(paths: &[&str]) -> Option<Vec<u8>> {
 }
 
 /// Uses the platform UI font (Segoe UI / Adwaita Sans / Cantarell / Noto…), with a bold face.
-pub fn install_fonts(ctx: &egui::Context) {
-    let mut fonts = FontDefinitions::default();
+/// Font files read from disk (can be done on a background thread at startup).
+pub struct FontBytes {
+    regular: Option<Vec<u8>>,
+    semibold: Option<Vec<u8>>,
+}
+
+pub fn read_fonts() -> FontBytes {
     let regular = read_first(&[
         "C:\\Windows\\Fonts\\segoeui.ttf",
         "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf",
@@ -124,6 +129,12 @@ pub fn install_fonts(ctx: &egui::Context) {
         "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     ]);
+    FontBytes { regular, semibold }
+}
+
+pub fn install_fonts(ctx: &egui::Context, bytes: FontBytes) {
+    let FontBytes { regular, semibold } = bytes;
+    let mut fonts = FontDefinitions::default();
     let mut prop = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     if let Some(bytes) = regular {
         fonts.font_data.insert("ui".into(), Arc::new(FontData::from_owned(bytes)));

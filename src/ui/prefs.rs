@@ -189,7 +189,8 @@ fn general(ui: &mut egui::Ui, pal: &Palette, st: &mut Settings, default_fm: &mut
 }
 
 fn appearance(ui: &mut egui::Ui, pal: &Palette, st: &mut Settings, scale_edit: &mut Option<f32>) {
-    group(ui, pal, None, |ui| {
+    // Theme: how everything looks.
+    group(ui, pal, Some(tr("Theme")), |ui| {
         row(ui, pal, tr("Appearance"), None, |ui| {
             segmented(
                 ui,
@@ -212,8 +213,7 @@ fn appearance(ui: &mut egui::Ui, pal: &Palette, st: &mut Settings, scale_edit: &
                 }
             }
         });
-    });
-    group(ui, pal, Some(tr("Icons")), |ui| {
+        row_separator(ui, pal);
         let desc = if cfg!(windows) {
             tr("System uses the same icons as Windows Explorer")
         } else {
@@ -223,8 +223,9 @@ fn appearance(ui: &mut egui::Ui, pal: &Palette, st: &mut Settings, scale_edit: &
             segmented(ui, pal, &mut st.icon_theme, &[(IconTheme::System, tr("System")), (IconTheme::Builtin, "Nautix")]);
         });
     });
-    group(ui, pal, Some(tr("Window buttons")), |ui| {
-        row(ui, pal, tr("Style"), None, |ui| {
+    // Window: the frame around everything.
+    group(ui, pal, Some(tr("Window")), |ui| {
+        row(ui, pal, tr("Window buttons"), None, |ui| {
             segmented(
                 ui,
                 pal,
@@ -233,48 +234,11 @@ fn appearance(ui: &mut egui::Ui, pal: &Palette, st: &mut Settings, scale_edit: &
             );
         });
         row_separator(ui, pal);
-        row(ui, pal, tr("Position"), None, |ui| {
+        row(ui, pal, tr("Buttons position"), None, |ui| {
             segmented(ui, pal, &mut st.buttons_left, &[(true, tr("Left")), (false, tr("Right"))]);
         });
-    });
-    group(ui, pal, Some(tr("Zoom")), |ui| {
-        row(ui, pal, tr("Animate Ctrl + mouse wheel"), Some(tr("Off: jumps between sizes instantly, like Explorer")), |ui| {
-            toggle(ui, pal, &mut st.smooth_zoom);
-        });
-    });
-    group(ui, pal, Some(tr("Tabs")), |ui| {
-        row(ui, pal, tr("Tab dots position"), None, |ui| {
-            segmented(ui, pal, &mut st.dots_pos, &[(DotsPos::Content, tr("Above files")), (DotsPos::Sidebar, tr("Sidebar bottom"))]);
-        });
         row_separator(ui, pal);
-        row(ui, pal, tr("When not in use"), Some(tr("They come back on hover or when you switch tabs")), |ui| {
-            segmented(
-                ui,
-                pal,
-                &mut st.dots_fade,
-                &[(DotsFade::Dim, tr("Dim")), (DotsFade::Hide, tr("Fade out")), (DotsFade::Instant, tr("Hide instantly"))],
-            );
-        });
-    });
-    group(ui, pal, Some(tr("Window")), |ui| {
         row(ui, pal, tr("Corner radius"), None, |ui| slider(ui, &mut st.corner_radius, 0.0..=24.0, " px"));
-        row_separator(ui, pal);
-        row(ui, pal, tr("Interface scale"), Some(tr("Applied when you release the slider")), |ui| {
-            // Rescaling while dragging would move the slider under the pointer, so the
-            // new scale is only applied once the drag ends.
-            let mut v = scale_edit.unwrap_or(st.ui_scale);
-            let r = ui.add(egui::Slider::new(&mut v, 0.75..=2.0).step_by(0.05).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
-            if r.dragged() {
-                *scale_edit = Some(v);
-            } else {
-                if r.changed() || r.drag_stopped() {
-                    st.ui_scale = v;
-                }
-                *scale_edit = None;
-            }
-        });
-        row_separator(ui, pal);
-        row(ui, pal, tr("Sidebar width"), None, |ui| slider(ui, &mut st.sidebar_width, 150.0..=320.0, " px"));
         row_separator(ui, pal);
         row(ui, pal, tr("Window size when opening"), None, |ui| {
             segmented(
@@ -300,7 +264,25 @@ fn appearance(ui: &mut egui::Ui, pal: &Palette, st: &mut Settings, scale_edit: &
             });
         }
     });
-    group(ui, pal, Some(tr("Bars")), |ui| {
+    // Layout: what is inside the window and how big it is.
+    group(ui, pal, Some(tr("Layout")), |ui| {
+        row(ui, pal, tr("Interface scale"), Some(tr("Applied when you release the slider")), |ui| {
+            // Rescaling while dragging would move the slider under the pointer, so the
+            // new scale is only applied once the drag ends.
+            let mut v = scale_edit.unwrap_or(st.ui_scale);
+            let r = ui.add(egui::Slider::new(&mut v, 0.75..=2.0).step_by(0.05).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+            if r.dragged() {
+                *scale_edit = Some(v);
+            } else {
+                if r.changed() || r.drag_stopped() {
+                    st.ui_scale = v;
+                }
+                *scale_edit = None;
+            }
+        });
+        row_separator(ui, pal);
+        row(ui, pal, tr("Sidebar width"), None, |ui| slider(ui, &mut st.sidebar_width, 150.0..=320.0, " px"));
+        row_separator(ui, pal);
         row(ui, pal, tr("Show Address Bar (top)"), Some(tr("Clickable path at the top; off shows just the folder name")), |ui| {
             toggle(ui, pal, &mut st.show_addressbar);
         });
@@ -313,17 +295,27 @@ fn appearance(ui: &mut egui::Ui, pal: &Palette, st: &mut Settings, scale_edit: &
             toggle(ui, pal, &mut st.show_statusbar);
         });
     });
+    // Tabs: the dots that switch between tabs.
+    group(ui, pal, Some(tr("Tabs")), |ui| {
+        row(ui, pal, tr("Tab dots position"), None, |ui| {
+            segmented(ui, pal, &mut st.dots_pos, &[(DotsPos::Content, tr("Above files")), (DotsPos::Sidebar, tr("Sidebar bottom"))]);
+        });
+        row_separator(ui, pal);
+        row(ui, pal, tr("When not in use"), Some(tr("They come back on hover or when you switch tabs")), |ui| {
+            segmented(
+                ui,
+                pal,
+                &mut st.dots_fade,
+                &[(DotsFade::Dim, tr("Dim")), (DotsFade::Hide, tr("Fade out")), (DotsFade::Instant, tr("Hide instantly"))],
+            );
+        });
+    });
 }
 
 fn views(ui: &mut egui::Ui, pal: &Palette, st: &mut Settings) {
-    group(ui, pal, None, |ui| {
+    group(ui, pal, Some(tr("View")), |ui| {
         row(ui, pal, tr("Default view"), None, |ui| {
             segmented(ui, pal, &mut st.view, &[(View::Icons, tr("Icons")), (View::List, tr("List")), (View::Gallery, tr("Thumbnails"))]);
-        });
-    });
-    group(ui, pal, Some(tr("Files")), |ui| {
-        row(ui, pal, tr("Show hidden files"), Some(tr("Also with Ctrl+H")), |ui| {
-            toggle(ui, pal, &mut st.show_hidden);
         });
     });
     group(ui, pal, Some(tr("Sizes")), |ui| {
@@ -332,21 +324,25 @@ fn views(ui: &mut egui::Ui, pal: &Palette, st: &mut Settings) {
         row(ui, pal, tr("Thumbnail size"), None, |ui| slider(ui, &mut st.thumb_size, THUMB_RANGE, " px"));
         row_separator(ui, pal);
         row(ui, pal, tr("List row height"), None, |ui| slider(ui, &mut st.list_row, ROW_RANGE, " px"));
-    });
-    ui.label(
-        egui::RichText::new(tr("Tip: hold Ctrl and turn the mouse wheel to resize items in any view.")).size(11.5).color(pal.text_dim),
-    );
-    ui.add_space(10.0);
-    group(ui, pal, Some(tr("Space bar preview")), |ui| {
-        row(ui, pal, tr("Preview with"), Some(tr("QuickLook must be installed; otherwise the built-in preview is used")), |ui| {
-            segmented(ui, pal, &mut st.use_quicklook, &[(true, "QuickLook"), (false, tr("Built-in"))]);
+        row_separator(ui, pal);
+        row(ui, pal, tr("Animate Ctrl + mouse wheel"), Some(tr("Off: jumps between sizes instantly, like Explorer")), |ui| {
+            toggle(ui, pal, &mut st.smooth_zoom);
         });
     });
-    group(ui, pal, Some(tr("Previews and order")), |ui| {
+    group(ui, pal, Some(tr("Content")), |ui| {
+        row(ui, pal, tr("Show hidden files"), Some(tr("Also with Ctrl+H")), |ui| {
+            toggle(ui, pal, &mut st.show_hidden);
+        });
+        row_separator(ui, pal);
         row(ui, pal, tr("Show image previews"), None, |ui| {
             toggle(ui, pal, &mut st.thumbnails);
         });
         row_separator(ui, pal);
+        row(ui, pal, tr("Space bar preview"), Some(tr("QuickLook must be installed; otherwise the built-in preview is used")), |ui| {
+            segmented(ui, pal, &mut st.use_quicklook, &[(true, "QuickLook"), (false, tr("Built-in"))]);
+        });
+    });
+    group(ui, pal, Some(tr("Order")), |ui| {
         row(ui, pal, tr("Sort by"), None, |ui| {
             segmented(
                 ui,

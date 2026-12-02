@@ -21,6 +21,10 @@ trash = "5"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[features]
+# `cargo run --release --features bench -- --bench` prints hot-path timings.
+bench = []
+
 [build-dependencies]
 winresource = "0.1"
 

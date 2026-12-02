@@ -17,6 +17,8 @@ and versions follow [Semantic Versioning](https://semver.org).
 - Window size when opening: remember the last size, a fixed size, or maximized (Settings → Appearance).
 
 ### Changed
+- Faster: startup 268 → 204 ms, opening a 17 000-item folder 62 → 41 ms, sorting 6× faster, less RAM (see README → Performance).
+- Settings → Appearance and Views reorganized into consistent groups (Theme, Window, Layout, Tabs / View, Sizes, Content, Order).
 - File operations run in the background; moved or deleted items disappear instantly.
 - Ctrl + mouse wheel jumps between sizes instantly, like Explorer (smooth zoom is optional in Appearance).
 - Back / Forward show the folder instantly from memory, then refresh it.
