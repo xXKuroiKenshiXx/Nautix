@@ -45,6 +45,8 @@ pub enum Dialog {
     Properties(Box<PropsView>),
     /// Built-in preview (used when QuickLook is not available).
     Preview(PathBuf),
+    /// "Choose Folder…" for Move to: the folder being browsed.
+    PickFolder(PathBuf),
 }
 
 pub struct PropsView {
@@ -88,6 +90,8 @@ pub enum Action {
     MoveTargetsTo(PathBuf),
     /// Create a folder here, move the targets into it, then rename it.
     MoveToNewFolder,
+    /// Open the folder picker for Move to.
+    ChooseFolder,
     /// Files dropped from another app (e.g. Explorer): copied into this folder.
     ImportDropped(Vec<PathBuf>),
     Undo,
@@ -480,6 +484,10 @@ impl Browser {
                 self.transfer(paths, dest, false, env);
             }
             Action::MoveToNewFolder => self.move_to_new_folder(env),
+            Action::ChooseFolder => {
+                let start = self.loc.dir().map(Path::to_path_buf).or_else(dirs::home_dir).unwrap_or_default();
+                self.dialog = Some(Dialog::PickFolder(start));
+            }
             Action::ImportDropped(paths) => {
                 if let Some(dir) = self.loc.dir().map(Path::to_path_buf) {
                     self.transfer(paths, dir, true, env);

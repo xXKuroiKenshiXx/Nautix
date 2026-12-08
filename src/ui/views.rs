@@ -158,6 +158,10 @@ fn move_to_menu(ui: &mut egui::Ui, s: &Shared, actions: &mut Vec<Action>) {
             actions.push(Action::MoveToNewFolder);
             ui.close_menu();
         }
+        if ui.button(tr("Choose Folder…")).clicked() {
+            actions.push(Action::ChooseFolder);
+            ui.close_menu();
+        }
     });
 }
 

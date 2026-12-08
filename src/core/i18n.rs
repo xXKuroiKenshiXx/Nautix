@@ -346,6 +346,10 @@ fn es(s: &str) -> Option<&'static str> {
         "View" => "Vista",
         "Content" => "Contenido",
         "Order" => "Orden",
+        "Choose Folder…" => "Elegir carpeta…",
+        "Move to…" => "Mover a…",
+        "Move Here" => "Mover aquí",
+        "No subfolders" => "Sin subcarpetas",
         // Accent colours
         "Blue" => "Azul",
         "Purple" => "Morado",

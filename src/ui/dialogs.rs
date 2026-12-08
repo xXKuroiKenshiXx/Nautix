@@ -50,6 +50,7 @@ pub fn show(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, actions: &mut 
             ui.set_width(match dialog {
                 Dialog::Properties(_) => 400.0,
                 Dialog::Preview(_) => 540.0,
+                Dialog::PickFolder(_) => 420.0,
                 _ => 320.0,
             });
             let esc = ui.input(|i| i.key_pressed(Key::Escape));
@@ -91,6 +92,7 @@ pub fn show(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, actions: &mut 
                     close = name_dialog(ui, &pal, dialog, focus, esc, actions);
                 }
                 Dialog::Properties(view) => close = properties(ui, &pal, view, s, actions) || esc,
+                Dialog::PickFolder(dir) => close = pick_folder(ui, &pal, dir, s, actions) || esc,
                 Dialog::Preview(path) => {
                     let space = ui.input(|i| i.key_pressed(Key::Space));
                     close = preview(ui, &pal, path, s, actions) || esc || space;
@@ -319,4 +321,63 @@ fn group_digits(n: u64) -> String {
         out.push(c);
     }
     out
+}
+
+/// Minimal folder picker for "Move to → Choose Folder…": places on top, the
+/// current path with an Up button, its subfolders (click to enter), "Move here".
+fn pick_folder(ui: &mut egui::Ui, pal: &Palette, dir: &mut std::path::PathBuf, s: &Shared, actions: &mut Vec<Action>) -> bool {
+    ui.label(egui::RichText::new(tr("Move to…")).font(bold(15.0)));
+    ui.add_space(8.0);
+    // Places: favorites and drives, one click away.
+    ui.horizontal_wrapped(|ui| {
+        let places = s.favorites.iter().filter_map(|p| p.loc.dir().map(|d| (p.label.clone(), d.to_path_buf())));
+        let drives = s.drives.iter().map(|v| (v.name.clone(), v.root.clone()));
+        for (label, path) in places.chain(drives) {
+            if ui.selectable_label(*dir == path, label).clicked() {
+                *dir = path;
+            }
+        }
+    });
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        if ui.add_enabled(dir.parent().is_some(), egui::Button::new("↑")).on_hover_text(tr("Parent Folder")).clicked() {
+            if let Some(p) = dir.parent() {
+                *dir = p.to_path_buf();
+            }
+        }
+        ui.label(egui::RichText::new(fsops::sanitize(&dir.display().to_string())).color(pal.text_dim));
+    });
+    ui.add_space(4.0);
+    let mut subs: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(&*dir)
+        .map(|rd| {
+            rd.flatten().filter(|e| e.path().is_dir()).map(|e| (fsops::sanitize(&e.file_name().to_string_lossy()), e.path())).collect()
+        })
+        .unwrap_or_default();
+    subs.sort_by(|a, b| fsops::natural_cmp(&a.0.to_lowercase(), &b.0.to_lowercase()));
+    let mut enter = None;
+    egui::Frame::new().fill(pal.field).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
+        egui::ScrollArea::vertical().max_height(260.0).auto_shrink([false, false]).show(ui, |ui| {
+            if subs.is_empty() {
+                ui.label(egui::RichText::new(tr("No subfolders")).color(pal.text_faint));
+            }
+            for (name, path) in &subs {
+                if ui.selectable_label(false, format!("📁  {name}")).clicked() {
+                    enter = Some(path.clone());
+                }
+            }
+        });
+    });
+    if let Some(p) = enter {
+        *dir = p;
+    }
+    ui.add_space(12.0);
+    let mut close = false;
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 30.0), egui::Layout::right_to_left(Align::Center), |ui| {
+        if pill_button(ui, pal, tr("Move Here"), true).clicked() {
+            actions.push(Action::MoveTargetsTo(dir.clone()));
+            close = true;
+        }
+        close |= pill_button(ui, pal, tr("Cancel"), false).clicked();
+    });
+    close
 }
