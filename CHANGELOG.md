@@ -5,7 +5,11 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-08
+
 ### Added
+- Move to → Choose Folder…: a minimal folder picker to move items anywhere.
+- Release files are scanned on VirusTotal (when the VT_API_KEY secret is set).
 - Tabs: Ctrl+T, Ctrl+W, Ctrl+Tab, middle-click or "Open in New Tab"; the tab strip only appears with two or more tabs.
 - A window opened with Win+E (or a second launch) comes to the front, even when everything is minimized.
 - Undo / redo for move, copy, paste, rename, new folder and Move to Trash (Ctrl+Z / Ctrl+Y).

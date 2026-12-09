@@ -1,6 +1,6 @@
 [package]
 name = "nautix"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "A fast, lightweight Finder-style file manager for Windows and Linux"
 license = "GPL-3.0-or-later"
