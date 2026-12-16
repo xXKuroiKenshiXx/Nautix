@@ -566,3 +566,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
+
+#[cfg(test)]
+mod i18n_tests {
+    #[test]
+    fn new_menu_labels_have_spanish() {
+        for k in ["Compress", "Extract Here", "Make Link", "Open With", "Open With…", "Set as Default", "Open Scripts Folder", "Use system title bar", "Link in", "Extract to"] {
+            crate::core::i18n::set(crate::core::i18n::Lang::Es);
+            assert_ne!(crate::core::i18n::tr(k), k, "missing Spanish for {k}");
+        }
+    }
+}
