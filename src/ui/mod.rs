@@ -194,7 +194,9 @@ fn draw_tab(ctx: &egui::Context, w: &mut Window, s: &mut Shared, root: bool, vid
         prefs::window(ctx, s);
     }
     dialogs::show(ctx, b, s, &mut actions);
-    chrome::resize_edges(ctx);
+    if !s.settings.system_titlebar {
+        chrome::resize_edges(ctx);
+    }
 
     handle_drops(ctx, b, s, content, &mut actions);
     for a in actions {
@@ -440,11 +442,32 @@ fn handle_drops(ctx: &egui::Context, b: &Browser, s: &mut Shared, content: egui:
     let fg = egui::LayerId::new(egui::Order::Tooltip, Id::new("drag_ghost"));
     if let Some(paths) = &s.drag {
         ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-        let copy = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command);
+        let m = ctx.input(|i| i.modifiers);
+        // Ctrl+Shift = link (like Dolphin / Explorer), Alt = extract archives, Ctrl = copy.
+        let link = (m.ctrl || m.command) && m.shift;
+        let extract = m.alt && !link && paths.iter().any(|p| crate::core::extras::is_archive(p));
+        let copy = (m.ctrl || m.command) && !link;
+        // Links and extraction may also target the folder being shown.
+        if s.drop_target.is_none() && (link || extract) {
+            if let (Some(dir), Some(pos)) = (b.loc.dir(), ctx.pointer_latest_pos()) {
+                if content.contains(pos) {
+                    s.drop_target = Some(dir.to_path_buf());
+                }
+            }
+        }
         if let Some(pos) = ctx.pointer_latest_pos() {
             let mut text = crate::core::i18n::trf("{n} item(s)", &[("n", paths.len().to_string())]);
             if let Some(t) = &s.drop_target {
-                let verb = if copy { crate::core::i18n::tr("Copy to") } else { crate::core::i18n::tr("Move to") };
+                use crate::core::i18n::tr;
+                let verb = if link {
+                    tr("Link in")
+                } else if extract {
+                    tr("Extract to")
+                } else if copy {
+                    tr("Copy to")
+                } else {
+                    tr("Move to")
+                };
                 text = format!("{verb} “{}” · {text}", crate::core::fsops::display_name(t));
             }
             let count = paths.len();
@@ -458,7 +481,13 @@ fn handle_drops(ctx: &egui::Context, b: &Browser, s: &mut Shared, content: egui:
         ctx.request_repaint();
         if ctx.input(|i| i.pointer.any_released()) {
             if let (Some(dest), Some(paths)) = (s.drop_target.take(), s.drag.take()) {
-                actions.push(Action::MoveItems { paths, dest, copy });
+                actions.push(if link {
+                    Action::MakeLinks { paths, dest }
+                } else if extract {
+                    Action::ExtractTo { paths, dest }
+                } else {
+                    Action::MoveItems { paths, dest, copy }
+                });
             }
             s.drag = None;
             s.drag_flyers.clear();

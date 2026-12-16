@@ -225,6 +225,12 @@ fn appearance(ui: &mut egui::Ui, pal: &Palette, st: &mut Settings, scale_edit: &
     });
     // Window: the frame around everything.
     group(ui, pal, Some(tr("Window")), |ui| {
+        row(ui, pal, tr("Use system title bar"), Some(tr("The desktop's own window frame (GNOME, KDE…)")), |ui| {
+            if toggle(ui, pal, &mut st.system_titlebar).changed() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Decorations(st.system_titlebar));
+            }
+        });
+        row_separator(ui, pal);
         row(ui, pal, tr("Window buttons"), None, |ui| {
             segmented(
                 ui,

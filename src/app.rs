@@ -360,8 +360,8 @@ pub fn window_builder(s: &Settings) -> ViewportBuilder {
         .with_inner_size([s.window_w, s.window_h])
         .with_maximized(s.window_size == WindowSize::Maximized)
         .with_min_inner_size([640.0, 400.0])
-        .with_decorations(false)
-        .with_transparent(true)
+        .with_decorations(s.system_titlebar)
+        .with_transparent(!s.system_titlebar)
         .with_drag_and_drop(true)
         .with_icon(icons::window_icon())
 }
@@ -398,7 +398,7 @@ impl eframe::App for NautixApp {
             self.frame_fix_count = count;
             self.frame_fix_frames = 5;
         }
-        if self.frame_fix_frames > 0 {
+        if self.frame_fix_frames > 0 && !self.shared.settings.system_titlebar {
             self.frame_fix_frames -= 1;
             crate::ui::chrome::fix_native_frames();
             ctx.request_repaint();

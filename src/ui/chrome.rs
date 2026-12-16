@@ -15,7 +15,7 @@ use std::path::PathBuf;
 /// Window corner radius; square when maximized.
 pub fn radius(ctx: &egui::Context, s: &Settings) -> u8 {
     let full = ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false));
-    if full {
+    if full || s.system_titlebar {
         0
     } else {
         s.corner_radius as u8
@@ -197,7 +197,7 @@ pub fn sidebar(ui: &mut egui::Ui, b: &mut Browser, s: &mut Shared, actions: &mut
     ui.painter().line_segment([rect.right_top(), rect.right_bottom()], Stroke::new(1.0_f32, pal.separator));
     let top = Rect::from_min_size(rect.min, Vec2::new(rect.width(), TOOLBAR_H));
     drag_region(ui, top, "side_drag");
-    if s.settings.buttons_left {
+    if s.settings.buttons_left && !s.settings.system_titlebar {
         window_buttons(ui, &pal, s.settings.button_style, top, true, radius);
     }
 
@@ -334,7 +334,7 @@ pub fn toolbar(ui: &mut egui::Ui, b: &mut Browser, s: &mut Shared, actions: &mut
     }
     x += 40.0;
 
-    let right = if s.settings.buttons_left {
+    let right = if s.settings.buttons_left || s.settings.system_titlebar {
         rect.right()
     } else {
         let w = buttons_width(s.settings.button_style);

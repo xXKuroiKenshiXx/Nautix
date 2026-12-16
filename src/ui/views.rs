@@ -2,6 +2,7 @@
 
 use crate::app::Shared;
 use crate::core::browser::{Action, Browser, Location};
+use crate::core::extras;
 use crate::core::fsops::{self, Entry};
 use crate::core::i18n::{tr, trf};
 use crate::core::settings::{IconTheme, SortKey, View};
@@ -129,6 +130,7 @@ fn background_menu(bg: &egui::Response, b: &Browser, s: &mut Shared, actions: &m
             actions.push(Action::OpenTerminal);
             ui.close_menu();
         }
+        scripts_menu(ui, actions);
         if ui.button(tr("Properties")).clicked() {
             actions.push(Action::Properties(None));
             ui.close_menu();
@@ -137,6 +139,65 @@ fn background_menu(bg: &egui::Response, b: &Browser, s: &mut Shared, actions: &m
             if let Some(d) = b.loc.dir() {
                 ui.ctx().copy_text(d.display().to_string());
             }
+            ui.close_menu();
+        }
+    });
+}
+
+/// "Open With": Windows shows its own dialog (with "Always use this app");
+/// Linux lists the apps for the file's type, plus "Set as Default".
+fn open_with_menu(ui: &mut egui::Ui, path: &std::path::Path, is_dir: bool, actions: &mut Vec<Action>) {
+    if cfg!(windows) {
+        if !is_dir && ui.button(tr("Open With…")).clicked() {
+            actions.push(Action::OpenWithDialog(path.to_path_buf()));
+            ui.close_menu();
+        }
+        return;
+    }
+    ui.menu_button(tr("Open With"), |ui| {
+        let (mime, apps) = extras::apps_for(path);
+        if apps.is_empty() {
+            ui.label(tr("No apps found"));
+            return;
+        }
+        for app in &apps {
+            let label = if app.is_default { format!("{} ✓", app.name) } else { app.name.clone() };
+            if ui.button(label).clicked() {
+                actions.push(Action::OpenWithApp(app.clone()));
+                ui.close_menu();
+            }
+        }
+        ui.separator();
+        ui.menu_button(tr("Set as Default"), |ui| {
+            for app in &apps {
+                if ui.radio(app.is_default, &app.name).clicked() {
+                    actions.push(Action::SetDefaultApp(app.clone(), mime.clone()));
+                    ui.close_menu();
+                }
+            }
+        });
+    });
+}
+
+fn menu_item(actions: &mut Vec<Action>, ui: &mut egui::Ui, enabled: bool, label: &'static str, a: Action) {
+    if ui.add_enabled(enabled, egui::Button::new(tr(label))).clicked() {
+        actions.push(a);
+        ui.close_menu();
+    }
+}
+
+/// "Scripts": the user's scripts folder (Nautilus-compatible on Linux).
+fn scripts_menu(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    ui.menu_button(tr("Scripts"), |ui| {
+        for (name, path) in extras::scripts() {
+            if ui.button(name).clicked() {
+                actions.push(Action::RunScript(path));
+                ui.close_menu();
+            }
+        }
+        ui.separator();
+        if ui.button(tr("Open Scripts Folder")).clicked() {
+            actions.push(Action::OpenScriptsFolder);
             ui.close_menu();
         }
     });
@@ -227,26 +288,37 @@ fn item_response(ui: &egui::Ui, resp: &egui::Response, vi: usize, b: &mut Browse
     let has_clip = s.clipboard.is_some() || crate::core::osclip::has_files();
     resp.context_menu(|ui| {
         move_to_menu(ui, s, actions);
-        let mut item = |ui: &mut egui::Ui, enabled: bool, label: &'static str, a: Action| {
-            if ui.add_enabled(enabled, egui::Button::new(tr(label))).clicked() {
-                actions.push(a);
-                ui.close_menu();
-            }
-        };
-        item(ui, true, "Open", Action::Open(vi));
+        menu_item(actions, ui, true, "Open", Action::Open(vi));
         if is_dir {
-            item(ui, true, "Open in New Tab", Action::OpenInNewTab(vi));
+            menu_item(actions, ui, true, "Open in New Tab", Action::OpenInNewTab(vi));
         }
-        item(ui, true, "Quick Look", Action::Preview(vi));
+        menu_item(actions, ui, true, "Quick Look", Action::Preview(vi));
+        if let Some(path) = b.entry(vi).map(|e| e.path.clone()) {
+            open_with_menu(ui, &path, is_dir, actions);
+            if is_dir {
+                menu_item(actions, ui, true, "Open in Terminal", Action::OpenTerminalAt(path.clone()));
+            }
+            ui.separator();
+            menu_item(actions, ui, true, "Compress", Action::Compress);
+            if extras::is_archive(&path) {
+                if let Some(dir) = b.loc.dir() {
+                    menu_item(actions, ui, true, "Extract Here", Action::ExtractTo { paths: b.selected_paths(), dest: dir.to_path_buf() });
+                }
+            }
+            if let Some(dir) = b.loc.dir() {
+                menu_item(actions, ui, true, "Make Link", Action::MakeLinks { paths: b.selected_paths(), dest: dir.to_path_buf() });
+            }
+            scripts_menu(ui, actions);
+        }
         ui.separator();
-        item(ui, true, "Move to Trash", Action::Trash);
+        menu_item(actions, ui, true, "Move to Trash", Action::Trash);
         ui.separator();
-        item(ui, one, "Rename", Action::StartRename);
-        item(ui, true, "Cut", Action::Copy(true));
-        item(ui, true, "Copy", Action::Copy(false));
-        item(ui, has_clip, "Paste Item", Action::Paste);
+        menu_item(actions, ui, one, "Rename", Action::StartRename);
+        menu_item(actions, ui, true, "Cut", Action::Copy(true));
+        menu_item(actions, ui, true, "Copy", Action::Copy(false));
+        menu_item(actions, ui, has_clip, "Paste Item", Action::Paste);
         ui.separator();
-        item(ui, true, "Properties", Action::Properties(Some(vi)));
+        menu_item(actions, ui, true, "Properties", Action::Properties(Some(vi)));
         ui.separator();
         if ui.button(tr("Copy as Pathname")).clicked() {
             let text = b.selected_paths().iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");

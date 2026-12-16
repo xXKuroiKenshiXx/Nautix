@@ -5,6 +5,14 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+- Right-click a folder → Open in Terminal.
+- Compress (to .zip) and Extract Here for zip, tar, gz, bz2, xz, zst, 7z and rar, using the system's own tools.
+- Open With: the apps for the file's type on Linux (with Set as Default); the system "Open with" dialog on Windows.
+- Scripts menu: runs your own scripts on the selected items. On Linux it also reads Nautilus's scripts folder, so existing Nautilus scripts work.
+- Drag with Ctrl+Shift to create symbolic links (also in the same folder); drag an archive with Alt to extract it there.
+- Use system title bar: native GNOME/KDE window decorations (on by default on Linux).
+
 ## [1.1.0] - 2026-12-08
 
 ### Added

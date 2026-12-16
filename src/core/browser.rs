@@ -1,6 +1,7 @@
 //! Per-window navigation state and the actions a user can perform on it.
 //! The UI only *reads* this state and emits [`Action`]s; all mutations happen here.
 
+use crate::core::extras;
 use crate::core::fsops::{self, Entry};
 use crate::core::i18n::{tr, trf};
 use crate::core::ops::{self, Done, Jobs, Kind, Op, UndoStack};
@@ -103,6 +104,20 @@ pub enum Action {
     NativeProperties(PathBuf),
     /// Space bar preview of an item.
     Preview(usize),
+    /// Terminal in a specific folder (folder item's context menu).
+    OpenTerminalAt(PathBuf),
+    /// Zip the current targets next to them.
+    Compress,
+    /// Extract archives into a folder (the current one for "Extract Here").
+    ExtractTo { paths: Vec<PathBuf>, dest: PathBuf },
+    /// Symbolic links to `paths` inside `dest`.
+    MakeLinks { paths: Vec<PathBuf>, dest: PathBuf },
+    /// Windows' own "Open with" dialog.
+    OpenWithDialog(PathBuf),
+    OpenWithApp(crate::core::extras::App),
+    SetDefaultApp(crate::core::extras::App, String),
+    RunScript(PathBuf),
+    OpenScriptsFolder,
 }
 
 /// Files copied or cut, shared by every window.
@@ -580,6 +595,102 @@ impl Browser {
                 }
             }
             Action::PropertiesOf(p) => self.open_properties(&p),
+            Action::OpenTerminalAt(dir) => {
+                if let Err(e) = fsops::open_terminal(&dir) {
+                    self.notify(format!("{}: {e}", tr("Could not open a terminal")));
+                }
+            }
+            Action::Compress => {
+                let paths = self.targets();
+                if paths.is_empty() {
+                    return;
+                }
+                let id = self.id;
+                self.notify(tr("Compressing…").into());
+                env.jobs.run(move || match extras::compress(&paths) {
+                    Ok(zip) => Done {
+                        browser: id,
+                        kind: Kind::Do,
+                        message: trf("Created “{name}”", &[("name", fsops::display_name(&zip))]),
+                        op: Some(Op::Created(zip.clone())),
+                        select: Some(zip),
+                    },
+                    Err(e) => Done { browser: id, kind: Kind::Do, op: None, message: format!("{}: {e}", tr("Could not compress")), select: None },
+                });
+            }
+            Action::ExtractTo { paths, dest } => {
+                let archives: Vec<PathBuf> = paths.into_iter().filter(|p| extras::is_archive(p)).collect();
+                if archives.is_empty() {
+                    return;
+                }
+                let id = self.id;
+                self.notify(tr("Extracting…").into());
+                env.jobs.run(move || {
+                    let mut created = Vec::new();
+                    let mut err = None;
+                    for a in &archives {
+                        match extras::extract(a, &dest) {
+                            Ok(p) => created.push(p),
+                            Err(e) => err = Some(e),
+                        }
+                    }
+                    let select = created.last().cloned();
+                    let message = match &err {
+                        Some(e) => format!("{}: {e}", tr("Could not extract")),
+                        None => trf("Extracted to “{dest}”", &[("dest", fsops::display_name(&dest))]),
+                    };
+                    let op = (!created.is_empty()).then(|| Op::Batch(created.into_iter().map(Op::Created).collect()));
+                    Done { browser: id, kind: Kind::Do, op, message, select }
+                });
+            }
+            Action::MakeLinks { paths, dest } => {
+                let (made, err) = extras::make_links(&paths, &dest);
+                if !made.is_empty() {
+                    env.undo.record(Op::Batch(made.iter().cloned().map(Op::Created).collect()));
+                    self.reload(s);
+                }
+                match err {
+                    Some(e) => self.notify(format!("{}: {e}", tr("Could not create link"))),
+                    None => self.notify(trf("{n} link(s) created", &[("n", made.len().to_string())])),
+                }
+            }
+            Action::OpenWithDialog(p) => {
+                #[cfg(windows)]
+                if let Err(e) = extras::open_with_dialog(&p) {
+                    self.notify(format!("{} “{}”: {e}", tr("Cannot open"), fsops::display_name(&p)));
+                }
+                #[cfg(not(windows))]
+                let _ = p;
+            }
+            Action::OpenWithApp(app) => {
+                #[cfg(not(windows))]
+                if let Err(e) = extras::launch(&app, &self.targets()) {
+                    self.notify(format!("{} {}: {e}", tr("Cannot open"), app.name));
+                }
+                #[cfg(windows)]
+                let _ = app;
+            }
+            Action::SetDefaultApp(app, mime) => {
+                #[cfg(not(windows))]
+                match extras::set_default(&app, &mime) {
+                    Ok(()) => self.notify(trf("“{app}” is now the default for {mime}", &[("app", app.name.clone()), ("mime", mime)])),
+                    Err(e) => self.notify(format!("{}: {e}", tr("Could not change the default app"))),
+                }
+                #[cfg(windows)]
+                let _ = (app, mime);
+            }
+            Action::RunScript(script) => {
+                let cwd = self.loc.dir().map(Path::to_path_buf).or_else(dirs::home_dir).unwrap_or_default();
+                let selected = if self.loc.dir().is_some() { self.targets() } else { Vec::new() };
+                if let Err(e) = extras::run_script(&script, &selected, &cwd) {
+                    self.notify(format!("{} “{}”: {e}", tr("Cannot open"), fsops::display_name(&script)));
+                }
+            }
+            Action::OpenScriptsFolder => {
+                if let Some(dir) = extras::scripts_folder() {
+                    env.new_tabs.push(Location::Dir(dir));
+                }
+            }
             Action::NativeProperties(p) => {
                 if !crate::core::props::open_native(&p) {
                     self.notify(tr("Could not open Properties").into());

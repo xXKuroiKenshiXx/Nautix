@@ -16,6 +16,7 @@
 //! - `integration` — register Nautix as the default file manager.
 
 pub mod browser;
+pub mod extras;
 pub mod fsops;
 pub mod history;
 pub mod i18n;

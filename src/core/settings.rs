@@ -145,6 +145,8 @@ pub struct Settings {
     pub button_style: ButtonStyle,
     /// Window buttons on the left (macOS) or on the right (Windows, GNOME).
     pub buttons_left: bool,
+    /// Use the desktop's own title bar and borders (GNOME/KDE decorations).
+    pub system_titlebar: bool,
     pub corner_radius: f32,
     pub ui_scale: f32,
     pub sidebar_width: f32,
@@ -198,6 +200,7 @@ impl Default for Settings {
             accent: 0,
             button_style: ButtonStyle::Mac,
             buttons_left: true,
+            system_titlebar: cfg!(target_os = "linux"),
             icon_theme: if cfg!(windows) { IconTheme::System } else { IconTheme::Builtin },
             corner_radius: 12.0,
             ui_scale: 1.0,
@@ -296,6 +299,7 @@ impl Settings {
                     }
                 }
                 "buttons_left" => s.buttons_left = b,
+                "system_titlebar" => s.system_titlebar = b,
                 "icon_theme" => s.icon_theme = if v == "builtin" { IconTheme::Builtin } else { IconTheme::System },
                 "corner_radius" => s.corner_radius = clamp(f, d.corner_radius, 0.0..=24.0),
                 "ui_scale" => s.ui_scale = clamp(f, d.ui_scale, 0.75..=2.0),
@@ -413,6 +417,7 @@ impl Settings {
                 .to_string(),
             ),
             ("buttons_left", self.buttons_left.to_string()),
+            ("system_titlebar", self.system_titlebar.to_string()),
             ("icon_theme", if self.icon_theme == IconTheme::Builtin { "builtin" } else { "system" }.to_string()),
             ("corner_radius", self.corner_radius.to_string()),
             ("ui_scale", self.ui_scale.to_string()),
