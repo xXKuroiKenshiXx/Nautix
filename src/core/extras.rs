@@ -21,6 +21,24 @@ pub fn is_archive(path: &Path) -> bool {
     path.is_file() && path.file_name().is_some_and(|n| archive_suffix(&n.to_string_lossy()).is_some())
 }
 
+/// A command for a host program. Inside a Flatpak sandbox it runs on the host
+/// through `flatpak-spawn --host`, so terminals, archivers and scripts are found.
+pub fn cmd(prog: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[cfg(target_os = "linux")]
+    if in_flatpak() {
+        let mut c = Command::new("flatpak-spawn");
+        c.arg("--host").arg(prog);
+        return c;
+    }
+    Command::new(prog)
+}
+
+#[cfg(target_os = "linux")]
+fn in_flatpak() -> bool {
+    static IN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *IN.get_or_init(|| Path::new("/.flatpak-info").exists())
+}
+
 fn quiet(cmd: &mut Command) -> &mut Command {
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     #[cfg(windows)]
@@ -72,14 +90,14 @@ pub fn compress(paths: &[PathBuf]) -> Result<PathBuf, String> {
     };
     let zip = unique(&dir, &stem, ".zip");
     #[cfg(windows)]
-    let res = run(Command::new("tar.exe").arg("-a").arg("-cf").arg(&zip).args(&names).current_dir(&dir));
+    let res = run(cmd("tar.exe").arg("-a").arg("-cf").arg(&zip).args(&names).current_dir(&dir));
     #[cfg(not(windows))]
-    let res = match run(Command::new("zip").arg("-r").arg("-q").arg("-y").arg(&zip).args(&names).current_dir(&dir)) {
+    let res = match run(cmd("zip").arg("-r").arg("-q").arg("-y").arg(&zip).args(&names).current_dir(&dir)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            match run(Command::new("bsdtar").arg("-a").arg("-cf").arg(&zip).args(&names).current_dir(&dir)) {
+            match run(cmd("bsdtar").arg("-a").arg("-cf").arg(&zip).args(&names).current_dir(&dir)) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     let tgz = unique(&dir, &stem, ".tar.gz");
-                    return run(Command::new("tar").arg("-czf").arg(&tgz).args(&names).current_dir(&dir))
+                    return run(cmd("tar").arg("-czf").arg(&tgz).args(&names).current_dir(&dir))
                         .map(|_| tgz)
                         .map_err(|e| e.to_string());
                 }
@@ -129,33 +147,33 @@ fn extract_with_tools(archive: &Path, out: &Path, suffix: &str) -> Result<(), St
     let mut tries: Vec<Command> = Vec::new();
     #[cfg(windows)]
     {
-        let mut c = Command::new("tar.exe");
+        let mut c = cmd("tar.exe");
         c.arg("-xf").arg(archive).arg("-C").arg(out);
         tries.push(c);
         for exe in [r"C:\Program Files\7-Zip\7z.exe", "7z.exe"] {
-            let mut c = Command::new(exe);
+            let mut c = cmd(exe);
             c.arg("x").arg("-y").arg(format!("-o{}", out.display())).arg(archive);
             tries.push(c);
         }
     }
     #[cfg(not(windows))]
     {
-        let mut c = Command::new("bsdtar");
+        let mut c = cmd("bsdtar");
         c.arg("-xf").arg(archive).arg("-C").arg(out);
         tries.push(c);
         for exe in ["7z", "7zz", "7za"] {
-            let mut c = Command::new(exe);
+            let mut c = cmd(exe);
             c.arg("x").arg("-y").arg(format!("-o{}", out.display())).arg(archive);
             tries.push(c);
         }
         match suffix {
             ".zip" => {
-                let mut c = Command::new("unzip");
+                let mut c = cmd("unzip");
                 c.arg("-q").arg("-o").arg(archive).arg("-d").arg(out);
                 tries.push(c);
             }
             ".rar" => {
-                let mut c = Command::new("unrar");
+                let mut c = cmd("unrar");
                 c.arg("x").arg("-o+").arg(archive).arg(out.as_os_str().to_string_lossy().to_string() + "/");
                 tries.push(c);
             }
@@ -169,13 +187,13 @@ fn extract_with_tools(archive: &Path, out: &Path, suffix: &str) -> Result<(), St
                 let name = archive.file_name().unwrap_or_default().to_string_lossy();
                 let target = out.join(&name[..name.len() - suffix.len()]);
                 let file = std::fs::File::create(&target).map_err(|e| e.to_string())?;
-                let mut c = Command::new(tool);
+                let mut c = cmd(tool);
                 c.arg("-dc").arg(archive).stdout(file);
                 let ok = c.stdin(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
                 return if ok { Ok(()) } else { Err(format!("{tool} failed")) };
             }
             _ => {
-                let mut c = Command::new("tar");
+                let mut c = cmd("tar");
                 c.arg("-xf").arg(archive).arg("-C").arg(out);
                 tries.push(c);
             }
@@ -232,7 +250,7 @@ fn symlink(src: &Path, link: &Path) -> io::Result<()> {
     match res {
         // Symlinks need Developer Mode or admin; a junction works for folders without it.
         Err(_) if src.is_dir() => {
-            run(Command::new("cmd.exe").arg("/c").arg("mklink").arg("/J").arg(link).arg(src)).map_err(|_| {
+            run(cmd("cmd.exe").arg("/c").arg("mklink").arg("/J").arg(link).arg(src)).map_err(|_| {
                 io::Error::other(crate::core::i18n::tr("Turn on Developer Mode in Windows to create links"))
             })
         }
@@ -270,8 +288,8 @@ pub fn apps_for(path: &Path) -> (String, Vec<App>) {
     let output = |c: &mut Command| {
         quiet(c).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
     };
-    let mime = output(Command::new("xdg-mime").arg("query").arg("filetype").arg(path)).unwrap_or_default();
-    let default = output(Command::new("xdg-mime").arg("query").arg("default").arg(&mime)).unwrap_or_default();
+    let mime = output(cmd("xdg-mime").arg("query").arg("filetype").arg(path)).unwrap_or_default();
+    let default = output(cmd("xdg-mime").arg("query").arg("default").arg(&mime)).unwrap_or_default();
     let major = mime.split('/').next().unwrap_or("").to_string() + "/*";
     let mut dirs: Vec<PathBuf> = Vec::new();
     if let Some(d) = dirs::data_dir() {
@@ -328,7 +346,7 @@ pub fn apps_for(path: &Path) -> (String, Vec<App>) {
 /// Opens `paths` with `app`.
 #[cfg(not(windows))]
 pub fn launch(app: &App, paths: &[PathBuf]) -> io::Result<()> {
-    if quiet(Command::new("gio").arg("launch").arg(find_desktop(&app.id).unwrap_or_default()).args(paths)).spawn().is_ok() {
+    if quiet(cmd("gio").arg("launch").arg(find_desktop(&app.id).unwrap_or_default()).args(paths)).spawn().is_ok() {
         return Ok(());
     }
     // Expand the Exec line ourselves: %f/%u = one file, %F/%U = all files.
@@ -345,7 +363,7 @@ pub fn launch(app: &App, paths: &[PathBuf]) -> io::Result<()> {
         argv.extend(paths.iter().map(|p| p.display().to_string()));
     }
     let (prog, args) = argv.split_first().ok_or_else(|| io::Error::other("empty Exec"))?;
-    quiet(Command::new(prog).args(args)).spawn().map(|_| ())
+    quiet(cmd(prog).args(args)).spawn().map(|_| ())
 }
 
 #[cfg(not(windows))]
@@ -384,7 +402,7 @@ fn shell_split(s: &str) -> Vec<String> {
 /// Makes `app` the default for `mime`.
 #[cfg(not(windows))]
 pub fn set_default(app: &App, mime: &str) -> io::Result<()> {
-    run(Command::new("xdg-mime").arg("default").arg(&app.id).arg(mime))?;
+    run(cmd("xdg-mime").arg("default").arg(&app.id).arg(mime))?;
     // Forget cached lists so the new default shows up.
     if let Ok(mut c) = CACHE.lock() {
         *c = None;
@@ -395,7 +413,7 @@ pub fn set_default(app: &App, mime: &str) -> io::Result<()> {
 /// Windows: the system "Open with" dialog (it has "Always use this app").
 #[cfg(windows)]
 pub fn open_with_dialog(path: &Path) -> io::Result<()> {
-    Command::new("rundll32.exe").arg("shell32.dll,OpenAs_RunDLL").arg(path).spawn().map(|_| ())
+    cmd("rundll32.exe").arg("shell32.dll,OpenAs_RunDLL").arg(path).spawn().map(|_| ())
 }
 
 #[cfg(windows)]
@@ -488,26 +506,26 @@ pub fn run_script(script: &Path, selected: &[PathBuf], cwd: &Path) -> io::Result
         let ext = script.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         let mut c = match ext.as_str() {
             "ps1" => {
-                let mut c = Command::new("powershell.exe");
+                let mut c = cmd("powershell.exe");
                 c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(script);
                 c
             }
             "bat" | "cmd" => {
-                let mut c = Command::new("cmd.exe");
+                let mut c = cmd("cmd.exe");
                 c.arg("/c").arg(script);
                 c
             }
             "py" => {
-                let mut c = Command::new("py");
+                let mut c = cmd("py");
                 c.arg(script);
                 c
             }
             "vbs" => {
-                let mut c = Command::new("wscript.exe");
+                let mut c = cmd("wscript.exe");
                 c.arg(script);
                 c
             }
-            _ => Command::new(script),
+            _ => cmd(script),
         };
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -517,7 +535,7 @@ pub fn run_script(script: &Path, selected: &[PathBuf], cwd: &Path) -> io::Result
         c
     };
     #[cfg(not(windows))]
-    let mut cmd = Command::new(script);
+    let mut cmd = cmd(script);
     cmd.args(selected)
         .current_dir(cwd)
         .env("NAUTILUS_SCRIPT_SELECTED_FILE_PATHS", &paths)

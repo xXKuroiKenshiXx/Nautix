@@ -47,20 +47,67 @@ jobs:
           chmod +x "$dir/nautix" "$dir/install.sh"
           tar -czf "$dir.tar.gz" "$dir"
           sha256sum "$dir.tar.gz" > "$dir.tar.gz.sha256"
+      - name: AppImage
+        run: |
+          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          chmod +x linuxdeploy-x86_64.AppImage
+          cp assets/logo.png nautix.png
+          ARCH=x86_64 ./linuxdeploy-x86_64.AppImage --appimage-extract-and-run --appdir AppDir \
+            -e target/release/nautix -d assets/nautix.desktop -i nautix.png --output appimage
+          mv Nautix*.AppImage nautix-linux-x64.AppImage
+          sha256sum nautix-linux-x64.AppImage > nautix-linux-x64.AppImage.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: linux
-          path: nautix-linux-x64.tar.gz*
+          path: |
+            nautix-linux-x64.tar.gz*
+            nautix-linux-x64.AppImage*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-bin
+          path: target/release/nautix
 
-  publish:
-    needs: [windows, linux]
+  flatpak:
+    needs: linux
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-24.08
+      options: --privileged
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
+          name: linux-bin
+          path: packaging/flatpak
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: nautix-linux-x64.flatpak
+          manifest-path: packaging/flatpak/io.github.xxkuroikenshixx.Nautix.yml
+          cache: false
+      - name: Checksum
+        run: sha256sum nautix-linux-x64.flatpak > nautix-linux-x64.flatpak.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flatpak-release
+          path: nautix-linux-x64.flatpak*
+
+  publish:
+    needs: [windows, linux, flatpak]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "{windows,linux,flatpak-release}"
           merge-multiple: true
+      - name: Release notes from CHANGELOG.md
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          awk -v v="$ver" '$0 ~ "^## \\[" v "\\]" {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
+          cat notes.md
       - uses: softprops/action-gh-release@v2
         with:
+          body_path: notes.md
           generate_release_notes: true
           files: |
             nautix-*
@@ -77,6 +124,7 @@ jobs:
       - uses: actions/download-artifact@v4
         if: env.VT_API_KEY != ''
         with:
+          pattern: "{windows,linux,flatpak-release}"
           merge-multiple: true
       - uses: crazy-max/ghaction-virustotal@v4
         if: env.VT_API_KEY != ''
@@ -86,3 +134,5 @@ jobs:
           files: |
             nautix-windows-x64.exe
             nautix-linux-x64.tar.gz
+            nautix-linux-x64.AppImage
+            nautix-linux-x64.flatpak

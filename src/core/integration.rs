@@ -126,14 +126,12 @@ mod sys {
 
 #[cfg(not(windows))]
 mod sys {
-    use std::process::Command;
-
     fn desktop_file() -> Option<std::path::PathBuf> {
         dirs::data_dir().map(|d| d.join("applications").join("nautix.desktop"))
     }
 
     pub fn is_default() -> bool {
-        Command::new("xdg-mime")
+        crate::core::extras::cmd("xdg-mime")
             .args(["query", "default", "inode/directory"])
             .output()
             .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "nautix.desktop")
@@ -149,7 +147,7 @@ mod sys {
             );
             std::fs::create_dir_all(file.parent().ok_or("bad path")?).map_err(|e| e.to_string())?;
             std::fs::write(&file, entry).map_err(|e| e.to_string())?;
-            let ok = Command::new("xdg-mime").args(["default", "nautix.desktop", "inode/directory"]).status().is_ok_and(|s| s.success());
+            let ok = crate::core::extras::cmd("xdg-mime").args(["default", "nautix.desktop", "inode/directory"]).status().is_ok_and(|s| s.success());
             if ok {
                 Ok(())
             } else {

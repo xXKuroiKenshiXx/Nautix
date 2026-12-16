@@ -1,0 +1,31 @@
+# Flatpak built from the release binary (see .github/workflows/release.yml).
+# Host programs (terminals, archivers, scripts, xdg-mime) are started with
+# `flatpak-spawn --host`, hence the org.freedesktop.Flatpak permission.
+id: io.github.xxkuroikenshixx.Nautix
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: nautix
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --filesystem=host
+  - --talk-name=org.freedesktop.Flatpak
+modules:
+  - name: nautix
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 nautix /app/bin/nautix
+      - install -Dm644 nautix.desktop /app/share/applications/${FLATPAK_ID}.desktop
+      - sed -i "s/^Icon=.*/Icon=${FLATPAK_ID}/" /app/share/applications/${FLATPAK_ID}.desktop
+      - install -Dm644 nautix.png /app/share/icons/hicolor/256x256/apps/${FLATPAK_ID}.png
+    sources:
+      - type: file
+        path: nautix
+      - type: file
+        path: ../../assets/nautix.desktop
+      - type: file
+        path: ../../assets/logo.png
+        dest-filename: nautix.png

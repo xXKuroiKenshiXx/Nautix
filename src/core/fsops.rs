@@ -504,10 +504,10 @@ fn copy_recursive(src: &Path, dst: &Path) -> io::Result<()> {
 }
 
 pub fn open_terminal(dir: &Path) -> io::Result<()> {
-    use std::process::Command;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        use std::process::Command;
         const CREATE_NEW_CONSOLE: u32 = 0x10;
         if Command::new("wt.exe").arg("-d").arg(dir).spawn().is_ok() {
             return Ok(());
@@ -517,7 +517,7 @@ pub fn open_terminal(dir: &Path) -> io::Result<()> {
     #[cfg(not(windows))]
     {
         for term in ["kgx", "gnome-terminal", "konsole", "xfce4-terminal", "x-terminal-emulator", "xterm"] {
-            if Command::new(term).current_dir(dir).spawn().is_ok() {
+            if crate::core::extras::cmd(term).current_dir(dir).spawn().is_ok() {
                 return Ok(());
             }
         }

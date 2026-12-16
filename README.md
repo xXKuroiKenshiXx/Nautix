@@ -31,6 +31,11 @@
 - **Drag and drop** files onto folders or sidebar places to move them (hold Ctrl to copy); drop files from Explorer to copy them in.
 - **Selection mode**: tap items to check them, change folders and keep checking — then delete them, move them to a favorite, or into a new folder in one go.
 - Drag and drop to **reorder the sidebar** favorites.
+- **Compress** and **Extract Here** (zip, tar, gz, bz2, xz, zst, 7z, rar) with the system's own tools; drag an archive with **Alt** to extract it where you drop it.
+- **Open With** any app for the file's type, and set the default one (Windows shows its own "Open with" dialog).
+- **Scripts** menu for your own scripts; on Linux it reads Nautilus's scripts folder too, so existing scripts just work.
+- Drag with **Ctrl+Shift** to create symbolic links; right-click a folder → **Open in Terminal**.
+- On Linux, the desktop's own **title bar** (GNOME, KDE) by default, or Nautix's own.
 - Window buttons in **macOS, Windows or GNOME** style, on the left or the right.
 - Multiple windows in **one process**: five windows use ~123 MB instead of ~536 MB.
 - English and Spanish, picked automatically from the system language.
@@ -45,6 +50,8 @@ Get the latest build from [Releases](https://github.com/xXKuroiKenshiXx/Nautix/r
 - **Windows 10/11:** `nautix-windows-x64.exe` — just run it.
 - **Linux (x64):** `nautix-linux-x64.tar.gz` — extract it and run `./install.sh` to add Nautix to your app menu
   (installs to `~/.local`, no root needed), or run `./nautix` directly.
+- **Linux AppImage:** `nautix-linux-x64.AppImage` — `chmod +x` it and run it.
+- **Linux Flatpak:** `nautix-linux-x64.flatpak` — `flatpak install --user nautix-linux-x64.flatpak`.
 
 ## Build from source
 
