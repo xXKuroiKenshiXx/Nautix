@@ -161,6 +161,13 @@ fn extract_with_tools(archive: &Path, out: &Path, suffix: &str) -> Result<(), St
         let mut c = cmd("bsdtar");
         c.arg("-xf").arg(archive).arg("-C").arg(out);
         tries.push(c);
+        // Tarballs go through tar: 7z would only remove the compression layer.
+        let tarball = suffix.starts_with(".tar") || matches!(suffix, ".tgz" | ".tbz2" | ".txz");
+        if tarball {
+            let mut c = cmd("tar");
+            c.arg("-xf").arg(archive).arg("-C").arg(out);
+            tries.push(c);
+        }
         for exe in ["7z", "7zz", "7za"] {
             let mut c = cmd(exe);
             c.arg("x").arg("-y").arg(format!("-o{}", out.display())).arg(archive);
