@@ -28,6 +28,7 @@ pub mod osclip;
 pub mod props;
 pub mod quicklook;
 pub mod settings;
+pub mod systheme;
 pub mod sysicons;
 pub mod thumbs;
 pub mod volumes;

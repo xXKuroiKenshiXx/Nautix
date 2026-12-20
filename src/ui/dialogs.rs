@@ -83,6 +83,10 @@ pub fn show(ctx: &egui::Context, b: &mut Browser, s: &mut Shared, actions: &mut 
                             actions.push(Action::Run(path.clone()));
                             close = true;
                         }
+                        if crate::core::extras::is_runnable(path) && pill_button(ui, &pal, tr("Run in Terminal"), true).clicked() {
+                            actions.push(Action::RunInTerminal(path.clone()));
+                            close = true;
+                        }
                         if pill_button(ui, &pal, tr("Cancel"), true).clicked() || esc {
                             close = true;
                         }

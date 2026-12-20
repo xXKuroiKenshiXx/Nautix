@@ -5,6 +5,17 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-20
+
+### Added
+- Run programs: double-click an executable (Linux: any file with the execute bit, AppImages, scripts) to run it, or right-click → Run / Run in Terminal. The terminal stays open after the program exits.
+- System accent color on Linux, read from the desktop (portal, KDE or GNOME).
+
+### Fixed
+- Open With on Linux always said no apps were found. It also works now without xdg-utils, inside the Flatpak and for related file types.
+- Automatic theme on Linux now follows the desktop's dark/light setting (portal, GNOME, GTK settings, KDE), including Hyprland and Sway, and updates live.
+- Dragging the window by the title bar sometimes failed on the second try.
+
 ## [1.2.0] - 2026-12-16
 
 ### Added

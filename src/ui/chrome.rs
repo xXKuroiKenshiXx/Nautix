@@ -152,11 +152,17 @@ fn window_buttons(ui: &mut egui::Ui, pal: &Palette, style: ButtonStyle, area: Re
 
 /// Empty title-bar areas move the window; double-click toggles maximize.
 fn drag_region(ui: &egui::Ui, rect: Rect, id: &str) {
-    let resp = ui.interact(rect, ui.id().with(id), Sense::click_and_drag());
-    if resp.drag_started_by(egui::PointerButton::Primary) {
+    // Start the OS move on the press itself: once the OS owns the drag, egui
+    // never sees the release, so waiting for egui's own drag detection made
+    // every second grab fail.
+    let resp = ui.interact(rect, ui.id().with(id), Sense::click());
+    let (pressed, double) = ui.input(|i| {
+        (i.pointer.button_pressed(egui::PointerButton::Primary), i.pointer.button_double_clicked(egui::PointerButton::Primary))
+    });
+    if resp.hovered() && pressed && !double {
         ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
     }
-    if resp.double_clicked() {
+    if resp.hovered() && double {
         ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!is_maximized(ui.ctx())));
     }
 }

@@ -297,6 +297,9 @@ fn item_response(ui: &egui::Ui, resp: &egui::Response, vi: usize, b: &mut Browse
             open_with_menu(ui, &path, is_dir, actions);
             if is_dir {
                 menu_item(actions, ui, true, "Open in Terminal", Action::OpenTerminalAt(path.clone()));
+            } else if crate::core::extras::is_runnable(&path) {
+                menu_item(actions, ui, true, "Run", Action::Run(path.clone()));
+                menu_item(actions, ui, true, "Run in Terminal", Action::RunInTerminal(path.clone()));
             }
             ui.separator();
             menu_item(actions, ui, true, "Compress", Action::Compress);

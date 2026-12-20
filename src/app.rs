@@ -173,7 +173,7 @@ pub struct NautixApp {
     next_window: u64,
     ipc: Option<Receiver<Option<PathBuf>>>,
     saved: Settings,
-    applied_style: Option<(bool, usize)>,
+    applied_style: Option<(bool, [u8; 3])>,
     applied_zoom: f32,
     applied_lang: Option<i18n::Lang>,
     listing_key: (SortKey, bool, bool, bool),
@@ -247,8 +247,13 @@ impl NautixApp {
     /// Applies settings that affect the whole app (theme, accent, zoom, language, sorting).
     fn sync_settings(&mut self, ctx: &egui::Context) {
         let st = &self.shared.settings;
+        let sys = crate::core::systheme::current(ctx);
         let pref = match st.theme {
-            ThemeMode::System => egui::ThemePreference::System,
+            ThemeMode::System => match sys.dark {
+                Some(true) => egui::ThemePreference::Dark,
+                Some(false) => egui::ThemePreference::Light,
+                None => egui::ThemePreference::System,
+            },
             ThemeMode::Light => egui::ThemePreference::Light,
             ThemeMode::Dark => egui::ThemePreference::Dark,
         };
@@ -256,9 +261,10 @@ impl NautixApp {
             ctx.options_mut(|o| o.theme_preference = pref);
         }
         let dark = ctx.theme() == egui::Theme::Dark;
-        self.shared.pal = Palette::new(dark, ACCENTS[st.accent].1);
-        if self.applied_style != Some((dark, st.accent)) {
-            self.applied_style = Some((dark, st.accent));
+        let accent = ACCENTS.get(st.accent).map_or_else(|| sys.accent.unwrap_or(ACCENTS[0].1), |a| a.1);
+        self.shared.pal = Palette::new(dark, accent);
+        if self.applied_style != Some((dark, accent)) {
+            self.applied_style = Some((dark, accent));
             theme::apply_style(ctx, &self.shared.pal);
         }
         if self.applied_zoom != st.ui_scale {

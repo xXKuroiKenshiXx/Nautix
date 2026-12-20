@@ -197,7 +197,7 @@ impl Default for Settings {
             show_extensions: true,
             show_drives: true,
             theme: ThemeMode::System,
-            accent: 0,
+            accent: if cfg!(target_os = "linux") { ACCENTS.len() } else { 0 },
             button_style: ButtonStyle::Mac,
             buttons_left: true,
             system_titlebar: cfg!(target_os = "linux"),
@@ -290,7 +290,7 @@ impl Settings {
                         _ => ThemeMode::System,
                     }
                 }
-                "accent" => s.accent = v.parse::<usize>().unwrap_or(0).min(ACCENTS.len() - 1),
+                "accent" => s.accent = v.parse::<usize>().unwrap_or(0).min(ACCENTS.len()),
                 "button_style" => {
                     s.button_style = match v {
                         "windows" => ButtonStyle::Windows,

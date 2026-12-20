@@ -212,6 +212,23 @@ fn appearance(ui: &mut egui::Ui, pal: &Palette, st: &mut Settings, scale_edit: &
                     st.accent = i;
                 }
             }
+            if cfg!(target_os = "linux") {
+                // "System" follows the desktop accent (portal / KDE / GNOME).
+                let (r, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                let c = r.center();
+                for (k, (_, rgb)) in ACCENTS.iter().take(6).enumerate() {
+                    let a0 = k as f32 / 6.0 * std::f32::consts::TAU;
+                    let p = c + Vec2::angled(a0) * 4.5;
+                    ui.painter().circle_filled(p, 4.5, Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+                }
+                if st.accent >= ACCENTS.len() {
+                    ui.painter().circle_stroke(c, 10.5, Stroke::new(1.5_f32, pal.text_dim));
+                    ui.painter().circle_filled(c, 3.0, Color32::WHITE);
+                }
+                if resp.on_hover_text(tr("System")).clicked() {
+                    st.accent = ACCENTS.len();
+                }
+            }
         });
         row_separator(ui, pal);
         let desc = if cfg!(windows) {

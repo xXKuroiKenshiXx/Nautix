@@ -104,6 +104,8 @@ fn es(s: &str) -> Option<&'static str> {
         "New Window" => "Nueva ventana",
         "New Folder" => "Nueva carpeta",
         "Open in Terminal" => "Abrir en terminal",
+        "Run" => "Ejecutar",
+        "Run in Terminal" => "Ejecutar en terminal",
         "Compress" => "Comprimir",
         "Extract Here" => "Extraer aquí",
         "Make Link" => "Crear enlace",

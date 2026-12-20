@@ -61,6 +61,7 @@ pub enum Action {
     Open(usize),
     OpenVolume(usize),
     Run(PathBuf),
+    RunInTerminal(PathBuf),
     Back,
     Forward,
     Up,
@@ -472,8 +473,14 @@ impl Browser {
                 }
             }
             Action::Run(p) => {
-                if let Err(e) = open::that_detached(&p) {
+                let r = if extras::is_runnable(&p) { extras::run_program(&p) } else { open::that_detached(&p) };
+                if let Err(e) = r {
                     self.notify(format!("{} “{}”: {e}", tr("Cannot open"), fsops::display_name(&p)));
+                }
+            }
+            Action::RunInTerminal(p) => {
+                if let Err(e) = extras::run_in_terminal(&p) {
+                    self.notify(format!("{}: {e}", tr("Could not open a terminal")));
                 }
             }
             Action::Back => self.go_back(s),
@@ -719,8 +726,12 @@ impl Browser {
         let Some(e) = self.entry(vi).cloned() else { return };
         if e.is_dir {
             self.navigate(Location::Dir(e.path), s);
-        } else if s.confirm_exec && fsops::is_executable(&e.ext) {
+        } else if s.confirm_exec && (fsops::is_executable(&e.ext) || extras::is_runnable(&e.path)) {
             self.dialog = Some(Dialog::ConfirmRun(e.path));
+        } else if extras::is_runnable(&e.path) {
+            if let Err(err) = extras::run_program(&e.path) {
+                self.notify(format!("{} “{}”: {err}", tr("Cannot open"), e.label));
+            }
         } else if let Err(err) = open::that_detached(&e.path) {
             self.notify(format!("{} “{}”: {err}", tr("Cannot open"), e.label));
         }
