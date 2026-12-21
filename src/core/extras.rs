@@ -776,7 +776,15 @@ pub fn is_runnable(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        use std::io::Read;
+        if !std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0) {
+            return false;
+        }
+        // Drives mounted from Windows (NTFS, FAT, exFAT) mark every file as
+        // executable, so also require a real program: an ELF binary (this
+        // includes AppImages) or a script with a "#!" line.
+        let mut head = [0u8; 4];
+        std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && (head == *b"\x7fELF" || head.starts_with(b"#!"))
     }
     #[cfg(not(unix))]
     {
@@ -854,6 +862,10 @@ mod run_tests {
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(is_runnable(&f));
         assert!(!is_runnable(&dir));
+        let png = dir.join("picture.png");
+        std::fs::write(&png, b"\x89PNG\r\n").unwrap();
+        std::fs::set_permissions(&png, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(!is_runnable(&png));
         run_program(&f).unwrap();
         for _ in 0..50 {
             if dir.join("ran").exists() {

@@ -5,6 +5,12 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-21
+
+### Fixed
+- Linux builds need only glibc 2.28, so the tar.gz, AppImage and Flatpak binary run on older and non-rolling distros (they asked for glibc 2.43).
+- Images and other files on drives mounted from Windows (NTFS, FAT, exFAT) were treated as programs because every file there looks executable, so opening them failed with "Exec format error". Only real binaries and #! scripts are run now.
+
 ## [1.2.1] - 2026-12-20
 
 ### Added
